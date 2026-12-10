@@ -254,16 +254,24 @@ def sanitize_telegram_html(raw_html: str, max_len: int = TG_LIMIT) -> str:
 
 
 def send_telegram(html_text: str) -> None:
-    token, chat_id = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat_id:
+    """TELEGRAM_CHAT_ID 可填多个（逗号分隔，如私聊 id 和频道 @name），全部失败才报错。"""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chats = list(dict.fromkeys(c.strip() for c in os.environ.get("TELEGRAM_CHAT_ID", "").split(",") if c.strip()))
+    if not token or not chats:
         raise RuntimeError("缺少 TELEGRAM_BOT_TOKEN 或 TELEGRAM_CHAT_ID")
-    r = requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        json={"chat_id": chat_id, "text": html_text, "parse_mode": "HTML", "disable_web_page_preview": False},
-        timeout=(3.0, 10.0),
-    )
-    if r.status_code != 200 or not r.json().get("ok"):
-        raise RuntimeError(f"Telegram API 失败 ({r.status_code}): {r.text}")
+    errors = []
+    for chat_id in chats:
+        r = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat_id, "text": html_text, "parse_mode": "HTML", "link_preview_options": {"is_disabled": False}},
+            timeout=(3.0, 10.0),
+        )
+        if r.status_code != 200 or not r.json().get("ok"):
+            errors.append(f"{chat_id[-4:]}: {r.status_code} {r.text[:200]}")
+    if len(errors) == len(chats):
+        raise RuntimeError(f"Telegram API 全部失败: {errors}")
+    for e in errors:
+        log.warning("Telegram 部分失败: %s", e)
 
 
 def main() -> None:
