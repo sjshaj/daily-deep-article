@@ -3,9 +3,9 @@ import html, json, re
 from pathlib import Path
 
 DOCS = Path("docs")
-SITE = "每日深读"
+SITE = "盲区通信"
 BASE = "https://guji.dpdns.org/"
-DESC = "每天早上 9 点更新一篇深度短文"
+DESC = "无关热搜，每天只寄出一则认知盲区"
 CSS = """:root{color-scheme:light dark}body{margin:0;font:17px/1.8 -apple-system,"PingFang SC","Noto Sans SC",sans-serif;background:#faf8f4;color:#222}
 @media(prefers-color-scheme:dark){body{background:#151515;color:#ddd}a{color:#8ab4f8}.m{color:#999}}
 main{max-width:680px;margin:0 auto;padding:28px 20px 60px}h1{font-size:1.5em;line-height:1.4}header a{text-decoration:none;color:inherit;font-weight:700}
