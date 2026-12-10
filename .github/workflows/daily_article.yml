@@ -2,8 +2,9 @@ name: Daily Deep Article
 
 on:
   schedule:
-    # UTC 01:00 = 东京 10:00 / 北京 09:00
-    - cron: "0 1 * * *"
+    # 北京时间每天 09:00
+    - cron: "0 9 * * *"
+      timezone: "Asia/Shanghai"
   workflow_dispatch:
 
 permissions:
