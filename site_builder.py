@@ -14,6 +14,7 @@ main{max-width:680px;margin:0 auto;padding:28px 20px 60px}h1{font-size:1.5em;lin
 
 def _page(title: str, inner: str, root: str, path: str = "", desc: str = DESC) -> str:
     return (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<meta name="google-site-verification" content="obnjoAHvD_1hBw6oSc_TMYyZsF5TaL0fxFXZeg011oI">'
             f'<link rel="canonical" href="{BASE}{path}"><meta name="description" content="{html.escape(desc)}">'
             f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><main><header><a href="{root}">{SITE}</a></header>{inner}</main></body></html>\n')
 
