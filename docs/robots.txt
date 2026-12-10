@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://guji.dpdns.org/sitemap.xml
