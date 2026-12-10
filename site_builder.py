@@ -3,7 +3,7 @@ import html, json, re
 from pathlib import Path
 
 DOCS = Path("docs")
-SITE = "每日深度"
+SITE = "每日深读"
 CSS = """:root{color-scheme:light dark}body{margin:0;font:17px/1.8 -apple-system,"PingFang SC","Noto Sans SC",sans-serif;background:#faf8f4;color:#222}
 @media(prefers-color-scheme:dark){body{background:#151515;color:#ddd}a{color:#8ab4f8}.m{color:#999}}
 main{max-width:680px;margin:0 auto;padding:28px 20px 60px}h1{font-size:1.5em;line-height:1.4}header a{text-decoration:none;color:inherit;font-weight:700}
@@ -46,8 +46,8 @@ def rebuild() -> None:
         inner = f'<p class="m">{html.escape(p["date"])}</p><h1>{html.escape(p["title"])}</h1>{_body(p["html"])}{src_html}'
         (DOCS / "p" / f"{p['date']}.html").write_text(_page(f"{p['title']} · {SITE}", inner, "../"), "utf-8")
     items = "".join(f'<li><span class="m">{html.escape(p["date"])}</span><br><a href="p/{html.escape(p["date"])}.html">{html.escape(p["title"])}</a></li>' for p in posts)
-    lst = f"<ul>{items}</ul>" if posts else '<p class="m">第一篇明早 9 点上线。</p>'
-    (DOCS / "index.html").write_text(_page(SITE, f"<h1>每天一篇，讲透一件事</h1>{lst}", "./"), "utf-8")
+    lst = f"<ul>{items}</ul>" if posts else '<p class="m">还没有文章。</p>'
+    (DOCS / "index.html").write_text(_page(SITE, f'<h1>{SITE}</h1><p class="m">每天早上 9 点更新一篇深度短文</p>{lst}', "./"), "utf-8")
 
 
 if __name__ == "__main__":
