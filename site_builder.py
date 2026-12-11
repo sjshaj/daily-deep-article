@@ -59,6 +59,11 @@ def publish(post: dict) -> None:
     (DOCS / "posts").mkdir(parents=True, exist_ok=True)
     (DOCS / "p").mkdir(parents=True, exist_ok=True)
     (DOCS / ".nojekyll").write_text("")
+    if 'slug' not in post and (DOCS / "posts" / f"{post['date']}.json").exists():
+        n = 2
+        while (DOCS / "posts" / f"{post['date']}-{n}.json").exists():
+            n += 1
+        post['slug'] = f"{post['date']}-{n}"
     (DOCS / "posts" / f"{post.get('slug', post['date'])}.json").write_text(json.dumps(post, ensure_ascii=False, indent=1) + "\n", "utf-8")
     rebuild()
 
