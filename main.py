@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 
 import feedparser, requests, trafilatura
+import urllib3.util.connection as _u3conn
+_u3conn.HAS_IPV6 = False  # Actions runner 偶发 IPv6 不通
 import site_builder
 from google import genai
 from google.genai import types
@@ -307,13 +309,25 @@ def send_telegram(html_text: str) -> None:
         raise RuntimeError("缺少 TELEGRAM_BOT_TOKEN 或 TELEGRAM_CHAT_ID")
     errors = []
     for chat_id in chats:
-        r = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": html_text, "parse_mode": "HTML", "link_preview_options": {"is_disabled": False}},
-            timeout=(3.0, 10.0),
-        )
-        if r.status_code != 200 or not r.json().get("ok"):
-            errors.append(f"{chat_id[-4:]}: {r.status_code} {r.text[:200]}")
+        err = ""
+        for attempt in range(4):
+            try:
+                r = requests.post(
+                    f"https://api.telegram.org/bot{token}/sendMessage",
+                    json={"chat_id": chat_id, "text": html_text, "parse_mode": "HTML", "link_preview_options": {"is_disabled": False}},
+                    timeout=(10.0, 30.0),
+                )
+                if r.status_code == 200 and r.json().get("ok"):
+                    err = ""
+                    break
+                err = f"{r.status_code} {r.text[:200]}"
+                if r.status_code < 500 and r.status_code != 429:
+                    break
+            except requests.RequestException as exc:
+                err = f"网络错误: {exc}"[:300]
+            time.sleep(10 * (attempt + 1))
+        if err:
+            errors.append(f"{chat_id[-4:]}: {err}")
     if len(errors) == len(chats):
         raise RuntimeError(f"Telegram API 全部失败: {errors}")
     for e in errors:
@@ -373,13 +387,20 @@ def main() -> None:
     tg_html = sanitize_telegram_html(raw_html)
     now = datetime.now(timezone(timedelta(hours=8)))
     today = now.strftime("%Y-%m-%d")
-    send_telegram(tg_html)
+    tg_err = None
+    try:
+        send_telegram(tg_html)
+    except Exception as exc:  # Telegram 失败也先保住网站和 history
+        tg_err = exc
+        log.error("Telegram 推送失败: %s", exc)
     try:  # 网站失败不影响已推送的 Telegram
         site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": title,
                               "source_url": src_url, "html": sanitize_telegram_html(raw_html, max_len=20000)})
     except Exception as exc:
         log.warning("网站生成失败: %s", exc)
     HISTORY_FILE.write_text(json.dumps((history + [{"date": today, "title": title, "url": src_url}])[-MAX_HISTORY:], ensure_ascii=False, indent=2) + "\n", "utf-8")
+    if tg_err:
+        raise RuntimeError(f"网站已发布，但 Telegram 失败: {tg_err}")
     log.info("推送成功并已更新 history.json。")
 
 
