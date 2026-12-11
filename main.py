@@ -151,9 +151,11 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str] | None = No
     return deduped
 
 
-def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_tokens: int = 4096) -> dict[str, Any]:
+def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_tokens: int = 16384) -> dict[str, Any]:
     last_err: Exception | None = None
-    for model in (PRIMARY_MODEL, FALLBACK_MODEL):
+    for model in (PRIMARY_MODEL, FALLBACK_MODEL, FALLBACK_MODEL):
+        if last_err is not None and "503" in str(last_err):
+            time.sleep(30)
         try:
             log.info("调用 Gemini: %s", model)
             resp = client.models.generate_content(
