@@ -410,19 +410,24 @@ def main() -> None:
 
     mirror = mirror_lookup(client, topic)
     res = call_gemini_json(client, (
-        "你是一位有鲜明脾气和个人风格的锐评专栏作者。基于下面的“事实 A”（今日新闻全文）和“事实 B”（翻旧账/找反例的检索材料），写 500-800 字中文锐评短文。\n"
+        "你是一位有鲜明脾气、站在普通人常识立场说话的锐评专栏作者。基于下面的“事实 A”（今日新闻全文）和“事实 B”（翻旧账/找反例的检索材料），先定角度，再写 500-800 字中文锐评短文。\n"
+        "第一步定常识切口：不要套学术或专业分析框架，站在普通人的朴素常识立场，从【公不公平 / 合不合常理 / 是不是在拿术语糊弄人 / 谁在吃哑巴亏】里只选 1 个最扎心的切口，"
+        "用一句话写明核心是非判断，填进 JSON 的 angle 字段；全篇只围绕这一句话打透。\n"
+        "常识底线：剥掉黑话与精致借口，禁止堆砌“结构性”“范式”“博弈矩阵”等学术空话，把被故意复杂化的事还原成普通人一眼能懂的道理；"
+        "不要用“背景很复杂”“当事方各有瑕疵”稀释核心是非，不苛求完美前提，直接盯住最违背常识的那一个错处或反常点说透。\n"
         "红线：所有数字、时间、主体和引述必须 100% 出自事实 A 或事实 B，绝不编造；推演或讽刺性联想须在行文中自然点明是推演。"
         "事实 B 若不可靠、与事实 A 无关或为空，就只基于事实 A 写，绝不强行编造对照。\n"
         "文风：1) 开篇直接抛冲突或反常事实；拒绝温吞端水的 AI 腔，严禁“一方面…另一方面…”“值得关注”“引发热议”等套话，敢于直接下判断。"
-        "2) 用事实 A 与事实 B 做镜像对照，把反差直接剖开写，矛头对准权力、媒体、平台或制度中的双重标准与利益算计。"
-        "3) 短句与有力反问推进，结尾给出冷峻利落的定性。自然流畅的散文体，严禁【】标签、填空模板、条目清单或要点列表。\n"
+        "2) 用事实 A 与事实 B 做镜像对照，把矛头精准对准权力、媒体、平台或制度中的双重标准与利益算计。"
+        "3) 中段多用短句、递进与有力反问推进，结尾给出冷峻利落的定性。自然流畅的散文体，严禁【】标签、填空模板、条目清单或要点列表。\n"
         "格式：Telegram HTML（仅 <b> <i> <a href> <blockquote>）；把核心信源和用到的对照信源都以 <a href=\"真实URL\">自然锚文本</a> 嵌在句子里，URL 只能来自材料。\n"
         f"事实 A：{json.dumps({'source': topic['source'], 'published': topic.get('published', '未知'), 'title': topic['title'], 'url': topic['url'], 'content': topic['full_text']}, ensure_ascii=False)}\n"
         f"事实 B：{json.dumps(mirror, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","source_url":"事实 A 的 URL","article_html":"<b>标题</b>\\n\\n正文..."}'
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"angle":"一句话常识是非判断","title":"标题","source_url":"事实 A 的 URL","article_html":"<b>标题</b>\\n\\n正文..."}'
     ), temp=0.7, max_tokens=32768)
     if res.get("skip") is True:
         return log.info("精写轮空: %s", res.get("reason"))
+    log.info("常识切口: %s", res.get("angle"))
 
     title, src_url, raw_html = str(res.get("title") or "").strip(), str(res.get("source_url") or "").strip(), str(res.get("article_html") or "").strip()
     if not (title and src_url and raw_html):
