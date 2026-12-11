@@ -1,4 +1,4 @@
-import html, json, logging, os, random, re
+import html, json, logging, os, random, re, time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -261,7 +261,7 @@ def mirror_lookup(client: genai.Client, picked: list[dict[str, str]]) -> list[di
             "用于查找这些主体过往在类似事件或另一群体面前的表态与做法，以便做镜像对照；不涉及则返回空数组。\n"
             f"材料：{json.dumps([{'title': c['title'], 'content': c['full_text'][:1500]} for c in picked], ensure_ascii=False)}\n"
             '严格输出 JSON：{"queries":["..."]}'
-        ), temp=0.2, max_tokens=512)
+        ), temp=0.2, max_tokens=4096)
         queries = [str(q).strip() for q in (plan.get("queries") or []) if str(q).strip()][:2]
         out: list[dict[str, str]] = []
         with requests.Session() as session:
@@ -340,7 +340,7 @@ def main() -> None:
         f"剔除热搜通稿、鸡汤与冷知识，避开近期历史：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
         f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
         f'严格输出 JSON：{{"skip":true,"reason":"..."}} 或 {{"skip":false,"selected_urls":["url1","url2","url3"]}}（最多3个，必须原样复制url）。'
-    ), temp=0.2, max_tokens=2048)
+    ), temp=0.2, max_tokens=16384)
     if screen.get("skip") is True:
         return log.info("初筛轮空: %s", screen.get("reason"))
 
@@ -362,7 +362,7 @@ def main() -> None:
         f"材料：{json.dumps([{'source': c['source'], 'title': c['title'], 'url': c['url'], 'content': c['full_text']} for c in picked], ensure_ascii=False)}\n"
         f"对照检索（联网检索结果，仅供镜像对照使用）：{json.dumps(mirror, ensure_ascii=False)}\n"
         '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","source_url":"核心URL","article_html":"<b>标题</b>\\n\\n正文..."}'
-    ), temp=0.7, max_tokens=8192)
+    ), temp=0.7, max_tokens=32768)
     if res.get("skip") is True:
         return log.info("精写轮空: %s", res.get("reason"))
 
