@@ -2,12 +2,10 @@ name: Daily Deep Article
 
 on:
   schedule:
-    # 北京时间每天 09:00
-    - cron: "0 9 * * *"
-      timezone: "Asia/Shanghai"
-    # 备用：GitHub 定时偶尔漏跑，北京 09:25 / 10:10 补跑；当天已发则自动跳过
-    - cron: "25 1 * * *"
-    - cron: "10 2 * * *"
+    # 北京时间约 09:23（UTC 01:23），避开整点高峰
+    - cron: "23 1 * * *"
+    # 备用：北京约 10:47 补跑；当天已发则自动跳过
+    - cron: "47 2 * * *"
   workflow_dispatch:
 
 permissions:
