@@ -235,6 +235,31 @@ def _sanitize_once(raw_html: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()
 
 
+def mirror_lookup(client: genai.Client, picked: list[dict[str, str]]) -> list[dict[str, str]]:
+    """镜像对照联网检索：让模型给出 0-2 条检索词（材料中主体过往在类似事件/另一群体面前的表态做法），用元宝搜索取回真实材料。失败静默返回空。"""
+    yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
+    if not yb_key:
+        return []
+    try:
+        plan = call_gemini_json(client, (
+            "下面是今天备选的 1-3 份材料。若材料涉及平台、机构、监管或公众人物的反应，给出最多 2 条中文或英文检索词，"
+            "用于查找这些主体过往在类似事件或另一群体面前的表态与做法，以便做镜像对照；不涉及则返回空数组。\n"
+            f"材料：{json.dumps([{'title': c['title'], 'content': c['full_text'][:1500]} for c in picked], ensure_ascii=False)}\n"
+            '严格输出 JSON：{"queries":["..."]}'
+        ), temp=0.2, max_tokens=512)
+        queries = [str(q).strip() for q in (plan.get("queries") or []) if str(q).strip()][:2]
+        out: list[dict[str, str]] = []
+        with requests.Session() as session:
+            for q in queries:
+                for it in fetch_yuanbao(session, q, yb_key)[:4]:
+                    out.append({"query": q, "title": it["title"], "url": it["url"], "content": it.get("raw_passage") or it["summary"]})
+        log.info("镜像对照检索 %d 条结果（检索词：%s）", len(out), queries)
+        return out
+    except Exception as exc:
+        log.warning("镜像对照检索跳过: %s", exc)
+        return []
+
+
 def sanitize_telegram_html(raw_html: str, max_len: int = TG_LIMIT) -> str:
     orig = _sanitize_once(raw_html)
     if len(orig) <= max_len:
@@ -303,15 +328,17 @@ def main() -> None:
         return log.info("初筛未匹配有效 URL，轮空。")
 
     fetch_top_texts(picked)
+    mirror = mirror_lookup(client, picked)
     res = call_gemini_json(client, (
         "你是一位有鲜明脾气和个人风格的锐评专栏作者。从以下 1-3 份材料中选最佳 1 个选题，写 500-800 字中文锐评专栏。\n"
-        "红线：只引用材料中真实的数字、时间与主体，绝不编造；推演或讽刺性联想须在行文中自然点明是推演，不得破坏事实准确性。\n"
+        "红线：只引用材料（及对照检索结果）中真实的数字、时间与主体，绝不编造；推演或讽刺性联想须在行文中自然点明是推演，不得破坏事实准确性。\n"
         "文风：1) 拒绝温吞端水的 AI 腔，严禁“一方面…另一方面…”“值得关注”“引发热议”等和稀泥套话，敢于直接下判断，点破现象背后的利益算计、双标或机制的荒诞感。"
-        "2) 善用镜像对照：材料涉及平台、机构、监管或公众人物的反应时，主动对比他们过往在类似事件或另一群体面前的表态与做法，把反差直接剖开写（对照事实同样只能来自材料，材料没有就不写）。"
+        "2) 善用镜像对照：材料涉及平台、机构、监管或公众人物的反应时，主动对比他们过往在类似事件或另一群体面前的表态与做法，把反差直接剖开写；对照所用的过往事实只能来自材料或下面的“对照检索”结果，并把出处以 <a href> 嵌在句中；检索结果不可靠或无关就不写对照。"
         "3) 涉及社会、族裔或公共争议事件时，重点剖析政客、媒体叙事、司法制度或平台规则中的双重标准与利益算计，对准权力与机制发力，不回避尖锐判断。"
         "4) 节奏紧凑：开篇直接抛冲突或反常事实，中段多用短句、递进和有力反问推进，结尾给出冷峻利落的定性。保持自然流畅的散文体，严禁【】标签、填空模板、条目清单或要点列表。\n"
         "格式：用 Telegram HTML（仅 <b> <i> <a href> <blockquote>），将核心信源以 <a href=\"URL\">锚文本</a> 嵌在句中。\n"
         f"材料：{json.dumps([{'source': c['source'], 'title': c['title'], 'url': c['url'], 'content': c['full_text']} for c in picked], ensure_ascii=False)}\n"
+        f"对照检索（联网检索结果，仅供镜像对照使用）：{json.dumps(mirror, ensure_ascii=False)}\n"
         '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","source_url":"核心URL","article_html":"<b>标题</b>\\n\\n正文..."}'
     ), temp=0.7, max_tokens=8192)
     if res.get("skip") is True:
