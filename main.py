@@ -278,6 +278,9 @@ def main() -> None:
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         raise RuntimeError("缺少 GEMINI_API_KEY")
     history = load_history()
+    today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+    if any(x.get("date") == today_cn for x in history):
+        return log.info("今天(%s)已发过，跳过。", today_cn)
     recent_titles = [x.get("title", "") for x in history[-RECENT_DEDUP:] if x.get("title")]
     candidates = collect_candidates({x["url"].strip() for x in history if x.get("url")}, recent_titles)
     if not candidates:
