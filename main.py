@@ -21,22 +21,21 @@ YUANBAO_URL = "https://api.wsa.cloud.tencent.com/SearchPro"
 COLLECT_DEADLINE_SEC, FETCH_DEADLINE_SEC, MAX_HTML_BYTES = 8.0, 8.0, 512 * 1024
 
 RSS_FEEDS = [
+    ("BBC News", "https://feeds.bbci.co.uk/news/rss.xml"),
+    ("New York Post News", "https://nypost.com/news/feed/"),
+    ("New York Post Opinion", "https://nypost.com/opinion/feed/"),
     ("ProPublica", "https://www.propublica.org/feeds/propublica/main"),
-    ("Works in Progress", "https://www.worksinprogress.news/feed"),
-    ("Asimov Press", "https://www.asimov.press/feed"),
     ("Nature", "https://www.nature.com/nature.rss"),
     ("Rest of World", "https://restofworld.org/feed/"),
-    ("Quanta Magazine", "https://www.quantamagazine.org/feed/"),
 ]
+RSS_MAX_AGE_DAYS = 30  # 能解析出发布时间且超过 30 天的条目直接丢弃
+CN_TZ = timezone(timedelta(hours=8))
 
-EXPLORATION_QUERIES = [
-    "AI 商业化 真实营收 算力成本 财报 调查", "平台算法 定价机制 抽成 博弈 监管文件",
-    "冷门行业 隐形冠军 供应链 反直觉 利润率", "临床试验 论文 颠覆 机制 生物医药 突破",
-    "反垄断 判决书 判例 法律漏洞 商业诉讼", "宏观经济 统计口径 财政数据 地方债务 结构变化",
-    "能源电网 储能 算力中心 用电 物理瓶颈", "半导体 封装 材料 卡脖子 良率 工艺细节",
-    "社交媒体 流量分发 推荐系统 舆论操控 研究", "航运 保险 精算 地下经济 灰色产业链 调查",
-    "农业育种 粮食贸易 化肥 期货 全球供应链", "城市规划 交通信号 公共政策 意外后果 实证研究",
-]
+
+def realtime_query() -> str:
+    now = datetime.now(CN_TZ)
+    return f"{now.year}年{now.month}月 财报 OR 判决 OR 监管通报 OR 调查"
+
 
 _TAG_RE = re.compile(r"<(/?)(b|i|blockquote|a)(\s+[^>]*)?>", re.I)
 _HREF_RE = re.compile(r"""href\s*=\s*(['"])(https?://[^'"]+)\1""", re.I)
@@ -70,7 +69,18 @@ def load_history(path: Path = HISTORY_FILE) -> list[dict[str, str]]:
         return []
 
 
-def fetch_rss(session: requests.Session, name: str, url: str, limit: int = 5) -> list[dict[str, str]]:
+def _entry_date(e: Any) -> datetime | None:
+    for k in ("published_parsed", "updated_parsed"):
+        t = e.get(k)
+        if t:
+            try:
+                return datetime(*t[:6], tzinfo=timezone.utc)
+            except Exception:
+                pass
+    return None
+
+
+def fetch_rss(session: requests.Session, name: str, url: str, limit: int = 8) -> list[dict[str, str]]:
     try:
         r = session.get(url, headers=HEADERS, timeout=(3.0, 6.0))
         r.raise_for_status()
@@ -78,8 +88,11 @@ def fetch_rss(session: requests.Session, name: str, url: str, limit: int = 5) ->
         for e in (getattr(feedparser.parse(r.content), "entries", []) or []):
             link, title = (e.get("link") or "").strip(), clean_text(e.get("title") or "", 200)
             raw_sum = e.get("summary") or e.get("description") or ""
+            dt = _entry_date(e)
+            if dt and datetime.now(timezone.utc) - dt > timedelta(days=RSS_MAX_AGE_DAYS):
+                continue
             if link and title:
-                out.append({"source": name, "title": title, "url": link,
+                out.append({"source": name, "title": title, "url": link, "published": dt.astimezone(CN_TZ).strftime("%Y-%m-%d") if dt else "未知",
                             "summary": clean_text(raw_sum, 320) or title, "raw_passage": clean_text(raw_sum, 2500)})
             if len(out) >= limit:
                 break
@@ -120,7 +133,8 @@ def fetch_yuanbao(session: requests.Session, query: str, api_key: str) -> list[d
             title = clean_text(str(it.get("Title") or it.get("title") or ""), 200)
             raw_p = str(it.get("Passage") or it.get("passage") or it.get("Summary") or it.get("summary") or it.get("Content") or it.get("content") or it.get("Snippet") or it.get("snippet") or "")
             if url and title:
-                out.append({"source": f"元宝({query[:8]}..)", "title": title, "url": url,
+                pub = str(it.get("Date") or it.get("date") or it.get("Time") or it.get("time") or it.get("PublishTime") or "")[:10] or "未知"
+                out.append({"source": f"元宝({query[:8]}..)", "title": title, "url": url, "published": pub,
                             "summary": clean_text(raw_p, 320) or title, "raw_passage": clean_text(raw_p, 2500)})
         return out
     except Exception as exc:
@@ -130,7 +144,7 @@ def fetch_yuanbao(session: requests.Session, query: str, api_key: str) -> list[d
 
 def collect_candidates(seen_urls: set[str], recent_titles: list[str] | None = None, deadline: float = COLLECT_DEADLINE_SEC) -> list[dict[str, str]]:
     yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
-    queries = random.sample(EXPLORATION_QUERIES, k=random.choice([2, 3])) if yb_key else []
+    queries = [realtime_query()] if yb_key else []
     recent_bg = [_bigrams(t) for t in (recent_titles or [])]
 
     pool = ThreadPoolExecutor(max_workers=len(RSS_FEEDS) + max(len(queries), 1))
@@ -177,8 +191,6 @@ def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_t
 
 def fetch_full_text(session: requests.Session, cand: dict[str, str]) -> str:
     fb = cand.get("raw_passage") or cand.get("summary") or ""
-    if len(fb) >= 800:  # RSS 全文或元宝长段落已足够，免去冗余 HTTP 抓取
-        return fb[:6000]
     try:
         with session.get(cand["url"], headers=HEADERS, timeout=(3.0, 6.0), stream=True) as r:
             r.raise_for_status()
@@ -191,13 +203,13 @@ def fetch_full_text(session: requests.Session, cand: dict[str, str]) -> str:
             raw_html = b"".join(chunks)  # 交给 trafilatura 自行识别编码，避免中文页按 ISO-8859-1 解成乱码
         ext = trafilatura.extract(raw_html, include_comments=False, include_tables=True, no_fallback=False)
         if ext and len(ext.strip()) > len(fb):
-            return re.sub(r"\s+", " ", ext).strip()[:6000]
+            return re.sub(r"\s+", " ", ext).strip()[:10000]
     except Exception as exc:
         log.warning("trafilatura 退回摘要 (%s): %s", cand["url"], exc)
-    return fb[:6000]
+    return fb[:10000]
 
 
-def fetch_top_texts(picked: list[dict[str, str]], deadline: float = FETCH_DEADLINE_SEC) -> None:
+def fetch_top_texts(picked: list[dict[str, str]], deadline: float = 15.0) -> None:
     pool = ThreadPoolExecutor(max_workers=max(len(picked), 1))
     with requests.Session() as session:
         fut_map = {pool.submit(fetch_full_text, session, c): c for c in picked}
@@ -206,7 +218,7 @@ def fetch_top_texts(picked: list[dict[str, str]], deadline: float = FETCH_DEADLI
             f.cancel()
         pool.shutdown(wait=False)
     for f, c in fut_map.items():
-        c["full_text"] = f.result() if f in done and not f.cancelled() else (c.get("raw_passage") or c.get("summary") or "")[:6000]
+        c["full_text"] = f.result() if f in done and not f.cancelled() else (c.get("raw_passage") or c.get("summary") or "")[:10000]
 
 
 def _sanitize_once(raw_html: str) -> str:
@@ -251,35 +263,38 @@ def fetch_exa(session: requests.Session, query: str, api_key: str, n: int = 4) -
         return []
 
 
-def mirror_lookup(client: genai.Client, picked: list[dict[str, str]]) -> list[dict[str, str]]:
-    """镜像对照联网检索：让模型给出 0-2 条检索词（材料中主体过往在类似事件/另一群体面前的表态做法），用元宝与 Exa 联网检索取回真实材料。失败静默返回空。"""
+def mirror_lookup(client: genai.Client, topic: dict[str, str]) -> list[dict[str, str]]:
+    """事实 B：让模型读完事实 A 全文，生成 2 条定向检索词（同一主体过往相反表态 / 反差硬数据 / 反面案例），
+    交给元宝检索（有 EXA_API_KEY 时同时用 Exa 补充海外信源）。失败或无结果返回空，退回仅基于事实 A 写作。"""
     yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
     exa_key = os.environ.get("EXA_API_KEY", "").strip()
     if not (yb_key or exa_key):
         return []
     try:
         plan = call_gemini_json(client, (
-            "下面是今天备选的 1-3 份材料。若材料涉及平台、机构、监管或公众人物的反应，给出最多 2 条检索词（涉及海外主体时用英文），"
-            "用于查找这些主体过往在类似事件或另一群体面前的表态与做法，以便做镜像对照；不涉及则返回空数组。\n"
-            f"材料：{json.dumps([{'title': c['title'], 'content': c['full_text'][:1500]} for c in picked], ensure_ascii=False)}\n"
-            '严格输出 JSON：{"queries":["..."]}'
+            "你是调查记者。下面是今天选定的新闻事件（事实 A）全文。请针对它生成恰好 2 条精准搜索 Query，用来“翻旧账、找反例”：\n"
+            "1) 查同一机构/政客/平台/企业在过去类似事件里的相反表态或不同做法；\n"
+            "2) 查与事件形成反差的硬数据或反面案例。\n"
+            "Query 要具体到主体名称和事件关键词，像搜索引擎里会输入的那样简短；主体在海外时可用英文。\n"
+            f"事实 A：{json.dumps({'title': topic['title'], 'url': topic['url'], 'published': topic.get('published', '未知'), 'content': topic['full_text'][:6000]}, ensure_ascii=False)}\n"
+            '严格输出 JSON：{"queries":["query1","query2"]}'
         ), temp=0.2, max_tokens=4096)
         queries = [str(q).strip() for q in (plan.get("queries") or []) if str(q).strip()][:2]
         out: list[dict[str, str]] = []
         with requests.Session() as session:
-            seen: set[str] = set()
+            seen: set[str] = {topic["url"]}
             for q in queries:
-                hits = [{"title": it["title"], "url": it["url"], "content": it.get("raw_passage") or it["summary"]}
-                        for it in (fetch_yuanbao(session, q, yb_key)[:4] if yb_key else [])]
+                hits = [{"title": it["title"], "url": it["url"], "published": it.get("published", "未知"), "content": it.get("raw_passage") or it["summary"]}
+                        for it in (fetch_yuanbao(session, q, yb_key)[:5] if yb_key else [])]
                 hits += fetch_exa(session, q, exa_key) if exa_key else []
                 for h in hits:
                     if h["url"] not in seen:
                         seen.add(h["url"])
                         out.append({"query": q, **h})
-        log.info("镜像对照检索 %d 条结果（检索词：%s）", len(out), queries)
+        log.info("事实 B 检索 %d 条（Query：%s）", len(out), queries)
         return out
     except Exception as exc:
-        log.warning("镜像对照检索跳过: %s", exc)
+        log.warning("事实 B 检索跳过: %s", exc)
         return []
 
 
@@ -338,7 +353,7 @@ def main() -> None:
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         raise RuntimeError("缺少 GEMINI_API_KEY")
     history = load_history()
-    today_cn = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+    today_cn = datetime.now(CN_TZ).strftime("%Y-%m-%d")
     force = os.environ.get("FORCE_RUN", "").strip().lower() == "true"
     if not force and any(x.get("date") == today_cn for x in history):
         return log.info("今天(%s)已发过，跳过。", today_cn)
@@ -348,12 +363,16 @@ def main() -> None:
         return log.info("无新增候选，静默结束。")
 
     client = genai.Client()
-    compact = [{"id": i, "source": c["source"], "title": c["title"], "url": c["url"], "summary": c["summary"]} for i, c in enumerate(candidates)]
+    today_str = datetime.now(CN_TZ).strftime("%Y-%m-%d")
+    compact = [{"id": i, "source": c["source"], "published": c.get("published", "未知"), "title": c["title"], "url": c["url"], "summary": c["summary"]} for i, c in enumerate(candidates)]
     screen = call_gemini_json(client, (
-        f"你是追求极致信息差与认知差的主编。领域不设限（AI商业化、平台算法、政治媒体、科学、法律、冷门行业、经济数据皆可）。"
-        f"剔除热搜通稿、鸡汤与冷知识，避开近期历史：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
+        f"今天是 {today_str}。你是追求信息差与反差的新闻主编，只要“当下正在发生的新事件”。\n"
+        "硬性要求：核心事件必须发生在最近 7-14 天内；或是最近 30 天内刚发布的一手调查、新论文、新财报、新判决。"
+        "坚决剔除：纯历史回顾/随笔、娱乐八卦、体育快讯、常规通稿、鸡汤与冷知识。发布日期未知时根据标题和摘要判断是否新鲜，拿不准就不选。\n"
+        f"避开近期已写过的题目：{json.dumps(recent_titles, ensure_ascii=False)}\n"
+        "从中选出最有反差、最有信息差的 1-3 个候选。全部不合格就 skip。\n"
         f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
-        f'严格输出 JSON：{{"skip":true,"reason":"..."}} 或 {{"skip":false,"selected_urls":["url1","url2","url3"]}}（最多3个，必须原样复制url）。'
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"selected_urls":["url1","url2","url3"]}（最多3个，必须原样复制url）。'
     ), temp=0.2, max_tokens=16384)
     if screen.get("skip") is True:
         return log.info("初筛轮空: %s", screen.get("reason"))
@@ -364,18 +383,35 @@ def main() -> None:
         return log.info("初筛未匹配有效 URL，轮空。")
 
     fetch_top_texts(picked)
-    mirror = mirror_lookup(client, picked)
+    if len(picked) == 1:
+        topic = picked[0]
+    else:
+        choice = call_gemini_json(client, (
+            f"今天是 {today_str}。下面是 {len(picked)} 个候选新闻的完整正文。读完后确定今日唯一选题（事实 A）："
+            "核心事件最新鲜、反差最强、最能剖开权力/媒体/平台/制度中双重标准与利益算计的那一个。"
+            "若正文显示事件其实是旧闻或回顾文、或材料太薄写不出东西，就不要选它；全部不合格则 skip。\n"
+            f"候选：{json.dumps([{'url': c['url'], 'source': c['source'], 'published': c.get('published', '未知'), 'title': c['title'], 'content': c['full_text'][:5000]} for c in picked], ensure_ascii=False)}\n"
+            '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"url":"原样复制的url","reason":"..."}'
+        ), temp=0.2, max_tokens=16384)
+        if choice.get("skip") is True:
+            return log.info("定题轮空: %s", choice.get("reason"))
+        topic = next((c for c in picked if c["url"] == str(choice.get("url") or "").strip()), None)
+        if topic is None:
+            return log.info("定题未匹配有效 URL，轮空。")
+        log.info("今日选题（事实 A）: %s | %s", topic["title"], choice.get("reason"))
+
+    mirror = mirror_lookup(client, topic)
     res = call_gemini_json(client, (
-        "你是一位有鲜明脾气和个人风格的锐评专栏作者。从以下 1-3 份材料中选最佳 1 个选题，写 500-800 字中文锐评专栏。\n"
-        "红线：只引用材料（及对照检索结果）中真实的数字、时间与主体，绝不编造；推演或讽刺性联想须在行文中自然点明是推演，不得破坏事实准确性。\n"
-        "文风：1) 拒绝温吞端水的 AI 腔，严禁“一方面…另一方面…”“值得关注”“引发热议”等和稀泥套话，敢于直接下判断，点破现象背后的利益算计、双标或机制的荒诞感。"
-        "2) 善用镜像对照：材料涉及平台、机构、监管或公众人物的反应时，主动对比他们过往在类似事件或另一群体面前的表态与做法，把反差直接剖开写；对照所用的过往事实只能来自材料或下面的“对照检索”结果，并把出处以 <a href> 嵌在句中；检索结果不可靠或无关就不写对照。"
-        "3) 涉及社会、族裔或公共争议事件时，重点剖析政客、媒体叙事、司法制度或平台规则中的双重标准与利益算计，对准权力与机制发力，不回避尖锐判断。"
-        "4) 节奏紧凑：开篇直接抛冲突或反常事实，中段多用短句、递进和有力反问推进，结尾给出冷峻利落的定性。保持自然流畅的散文体，严禁【】标签、填空模板、条目清单或要点列表。\n"
-        "格式：用 Telegram HTML（仅 <b> <i> <a href> <blockquote>），将核心信源以 <a href=\"URL\">锚文本</a> 嵌在句中。\n"
-        f"材料：{json.dumps([{'source': c['source'], 'title': c['title'], 'url': c['url'], 'content': c['full_text']} for c in picked], ensure_ascii=False)}\n"
-        f"对照检索（联网检索结果，仅供镜像对照使用）：{json.dumps(mirror, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","source_url":"核心URL","article_html":"<b>标题</b>\\n\\n正文..."}'
+        "你是一位有鲜明脾气和个人风格的锐评专栏作者。基于下面的“事实 A”（今日新闻全文）和“事实 B”（翻旧账/找反例的检索材料），写 500-800 字中文锐评短文。\n"
+        "红线：所有数字、时间、主体和引述必须 100% 出自事实 A 或事实 B，绝不编造；推演或讽刺性联想须在行文中自然点明是推演。"
+        "事实 B 若不可靠、与事实 A 无关或为空，就只基于事实 A 写，绝不强行编造对照。\n"
+        "文风：1) 开篇直接抛冲突或反常事实；拒绝温吞端水的 AI 腔，严禁“一方面…另一方面…”“值得关注”“引发热议”等套话，敢于直接下判断。"
+        "2) 用事实 A 与事实 B 做镜像对照，把反差直接剖开写，矛头对准权力、媒体、平台或制度中的双重标准与利益算计。"
+        "3) 短句与有力反问推进，结尾给出冷峻利落的定性。自然流畅的散文体，严禁【】标签、填空模板、条目清单或要点列表。\n"
+        "格式：Telegram HTML（仅 <b> <i> <a href> <blockquote>）；把核心信源和用到的对照信源都以 <a href=\"真实URL\">自然锚文本</a> 嵌在句子里，URL 只能来自材料。\n"
+        f"事实 A：{json.dumps({'source': topic['source'], 'published': topic.get('published', '未知'), 'title': topic['title'], 'url': topic['url'], 'content': topic['full_text']}, ensure_ascii=False)}\n"
+        f"事实 B：{json.dumps(mirror, ensure_ascii=False)}\n"
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","source_url":"事实 A 的 URL","article_html":"<b>标题</b>\\n\\n正文..."}'
     ), temp=0.7, max_tokens=32768)
     if res.get("skip") is True:
         return log.info("精写轮空: %s", res.get("reason"))
@@ -385,7 +421,7 @@ def main() -> None:
         raise RuntimeError(f"成稿字段缺失: {res}")
 
     tg_html = sanitize_telegram_html(raw_html)
-    now = datetime.now(timezone(timedelta(hours=8)))
+    now = datetime.now(CN_TZ)
     today = now.strftime("%Y-%m-%d")
     tg_err = None
     try:
