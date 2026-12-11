@@ -7,6 +7,11 @@ on:
     # 备用：北京约 10:47 补跑；当天已发则自动跳过
     - cron: "47 2 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "当天已发也强制再跑一次"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -37,6 +42,7 @@ jobs:
           EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FORCE_RUN: ${{ inputs.force }}
         run: python main.py
 
       - name: Commit history.json and site (docs/)
