@@ -235,14 +235,27 @@ def _sanitize_once(raw_html: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()
 
 
+def fetch_exa(session: requests.Session, query: str, api_key: str, n: int = 4) -> list[dict[str, str]]:
+    try:
+        r = session.post("https://api.exa.ai/search", timeout=(3.0, 12.0), headers={"x-api-key": api_key, "Content-Type": "application/json"},
+                         json={"query": query, "numResults": n, "contents": {"text": {"maxCharacters": 2000}}})
+        r.raise_for_status()
+        return [{"title": clean_text(str(x.get("title") or ""), 200), "url": str(x.get("url") or ""), "content": clean_text(str(x.get("text") or ""), 2000)}
+                for x in r.json().get("results", []) if x.get("url")]
+    except Exception as exc:
+        log.warning("Exa [%s] 跳过: %s", query, exc)
+        return []
+
+
 def mirror_lookup(client: genai.Client, picked: list[dict[str, str]]) -> list[dict[str, str]]:
-    """镜像对照联网检索：让模型给出 0-2 条检索词（材料中主体过往在类似事件/另一群体面前的表态做法），用元宝搜索取回真实材料。失败静默返回空。"""
+    """镜像对照联网检索：让模型给出 0-2 条检索词（材料中主体过往在类似事件/另一群体面前的表态做法），用元宝搜索与 Exa 联网检索取回真实材料。失败静默返回空。"""
     yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
-    if not yb_key:
+    exa_key = os.environ.get("EXA_API_KEY", "").strip()
+    if not (yb_key or exa_key):
         return []
     try:
         plan = call_gemini_json(client, (
-            "下面是今天备选的 1-3 份材料。若材料涉及平台、机构、监管或公众人物的反应，给出最多 2 条中文或英文检索词，"
+            "下面是今天备选的 1-3 份材料。若材料涉及平台、机构、监管或公众人物的反应，给出最多 2 条检索词（涉及海外主体时用英文），"
             "用于查找这些主体过往在类似事件或另一群体面前的表态与做法，以便做镜像对照；不涉及则返回空数组。\n"
             f"材料：{json.dumps([{'title': c['title'], 'content': c['full_text'][:1500]} for c in picked], ensure_ascii=False)}\n"
             '严格输出 JSON：{"queries":["..."]}'
@@ -250,9 +263,15 @@ def mirror_lookup(client: genai.Client, picked: list[dict[str, str]]) -> list[di
         queries = [str(q).strip() for q in (plan.get("queries") or []) if str(q).strip()][:2]
         out: list[dict[str, str]] = []
         with requests.Session() as session:
+            seen: set[str] = set()
             for q in queries:
-                for it in fetch_yuanbao(session, q, yb_key)[:4]:
-                    out.append({"query": q, "title": it["title"], "url": it["url"], "content": it.get("raw_passage") or it["summary"]})
+                hits = [{"title": it["title"], "url": it["url"], "content": it.get("raw_passage") or it["summary"]}
+                        for it in (fetch_yuanbao(session, q, yb_key)[:4] if yb_key else [])]
+                hits += fetch_exa(session, q, exa_key) if exa_key else []
+                for h in hits:
+                    if h["url"] not in seen:
+                        seen.add(h["url"])
+                        out.append({"query": q, **h})
         log.info("镜像对照检索 %d 条结果（检索词：%s）", len(out), queries)
         return out
     except Exception as exc:
