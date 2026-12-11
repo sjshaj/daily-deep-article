@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 PRIMARY_MODEL, FALLBACK_MODEL = "gemini-4-hydrogen", "gemini-3.8-flash"
 HISTORY_FILE, MAX_HISTORY, RECENT_DEDUP, TG_LIMIT = Path("history.json"), 100, 30, 4096
 HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0 Safari/537.36"}
+BOT_HEADERS = {"User-Agent": "daily-deep-article/1.0 (RSS reader; +https://guji.dpdns.org/)"}
 YUANBAO_URL = "https://api.wsa.cloud.tencent.com/SearchPro"
 COLLECT_DEADLINE_SEC, FETCH_DEADLINE_SEC, MAX_HTML_BYTES = 8.0, 8.0, 512 * 1024
 
@@ -27,6 +28,11 @@ RSS_FEEDS = [
     ("ProPublica", "https://www.propublica.org/feeds/propublica/main"),
     ("Nature", "https://www.nature.com/nature.rss"),
     ("Rest of World", "https://restofworld.org/feed/"),
+    ("Guardian US", "https://www.theguardian.com/us-news/rss"),
+    ("Guardian Business", "https://www.theguardian.com/business/rss"),
+    ("SEC Press Releases", "https://www.sec.gov/news/pressreleases.rss"),
+    ("FTC Press Releases", "https://www.ftc.gov/feeds/press-release.xml"),
+    ("DOJ Press Releases", "https://www.justice.gov/news/rss?type=press_release&m=1"),
 ]
 RSS_MAX_AGE_DAYS = 30  # 能解析出发布时间且超过 30 天的条目直接丢弃
 CN_TZ = timezone(timedelta(hours=8))
@@ -82,7 +88,7 @@ def _entry_date(e: Any) -> datetime | None:
 
 def fetch_rss(session: requests.Session, name: str, url: str, limit: int = 8) -> list[dict[str, str]]:
     try:
-        r = session.get(url, headers=HEADERS, timeout=(3.0, 6.0))
+        r = session.get(url, headers=BOT_HEADERS, timeout=(3.0, 6.0))
         r.raise_for_status()
         out = []
         for e in (getattr(feedparser.parse(r.content), "entries", []) or []):
@@ -164,6 +170,8 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str] | None = No
                 if item["url"] not in local_seen and not is_similar_title(item["title"], recent_bg):
                     local_seen.add(item["url"])
                     deduped.append(item)
+    from collections import Counter
+    log.info("候选来源分布: %s", dict(Counter(i["source"] for i in deduped)))
     return deduped
 
 
@@ -192,7 +200,7 @@ def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_t
 def fetch_full_text(session: requests.Session, cand: dict[str, str]) -> str:
     fb = cand.get("raw_passage") or cand.get("summary") or ""
     try:
-        with session.get(cand["url"], headers=HEADERS, timeout=(3.0, 6.0), stream=True) as r:
+        with session.get(cand["url"], headers=BOT_HEADERS, timeout=(3.0, 6.0), stream=True) as r:
             r.raise_for_status()
             chunks, total = [], 0
             for chunk in r.iter_content(chunk_size=16384):
