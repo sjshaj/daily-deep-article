@@ -59,7 +59,7 @@ def publish(post: dict) -> None:
     (DOCS / "posts").mkdir(parents=True, exist_ok=True)
     (DOCS / "p").mkdir(parents=True, exist_ok=True)
     (DOCS / ".nojekyll").write_text("")
-    (DOCS / "posts" / f"{post['date']}.json").write_text(json.dumps(post, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    (DOCS / "posts" / f"{post.get('slug', post['date'])}.json").write_text(json.dumps(post, ensure_ascii=False, indent=1) + "\n", "utf-8")
     rebuild()
 
 
@@ -76,12 +76,12 @@ def rebuild() -> None:
         inner = (f'<a class="back mono" href="../">← 返回{SITE}</a>'
                  f'<header class="ah"><span class="dt mono">{html.escape(p["date"])}</span><h1 class="serif">{html.escape(p["title"])}</h1></header>'
                  f'<article>{_body(p["html"])}</article>{src_html}')
-        (DOCS / "p" / f"{p['date']}.html").write_text(_page(f"{p['title']} · {SITE}", inner, f"p/{p['date']}.html", _desc(p)), "utf-8")
-    items = "".join(f'<li class="ii"><a class="lk" href="p/{html.escape(p["date"])}.html"><span class="dt mono">{html.escape(p["date"])}</span><span class="it serif">{html.escape(p["title"])}</span></a></li>' for p in posts)
+        (DOCS / "p" / f"{p.get('slug', p['date'])}.html").write_text(_page(f"{p['title']} · {SITE}", inner, f"p/{p.get('slug', p['date'])}.html", _desc(p)), "utf-8")
+    items = "".join(f'<li class="ii"><a class="lk" href="p/{html.escape(p.get("slug", p["date"]))}.html"><span class="dt mono">{html.escape(p["date"])}</span><span class="it serif">{html.escape(p["title"])}</span></a></li>' for p in posts)
     lst = f'<ul class="il">{items}</ul>' if posts else '<p class="empty">还没有文章。</p>'
     head = f'<header class="mh"><div class="eb mono">BLINDSPOT DISPATCH</div><h1 class="serif">{SITE}</h1><p class="tl">{DESC}</p></header>'
     (DOCS / "index.html").write_text(_page(SITE, head + lst), "utf-8")
-    urls = [(BASE, posts[0]["date"] if posts else None)] + [(f"{BASE}p/{p['date']}.html", p["date"]) for p in posts]
+    urls = [(BASE, posts[0]["date"] if posts else None)] + [(f"{BASE}p/{p.get('slug', p['date'])}.html", p["date"]) for p in posts]
     sm = "".join(f"<url><loc>{u}</loc>" + (f"<lastmod>{d}</lastmod>" if d else "") + "</url>" for u, d in urls)
     (DOCS / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{sm}</urlset>\n', "utf-8")
     (DOCS / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {BASE}sitemap.xml\n", "utf-8")
