@@ -247,26 +247,11 @@ def fetch_exa(session: requests.Session, query: str, api_key: str, n: int = 4) -
         return []
 
 
-def fetch_zhipu(session: requests.Session, query: str, api_key: str, n: int = 4) -> list[dict[str, str]]:
-    try:
-        r = session.post("https://open.bigmodel.cn/api/paas/v4/web_search", timeout=(3.0, 15.0),
-                         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                         json={"search_query": query, "search_engine": "search_pro", "count": n})
-        r.raise_for_status()
-        return [{"title": clean_text(str(x.get("title") or ""), 200), "url": str(x.get("link") or ""),
-                 "content": clean_text(f"{x.get('publish_date') or ''} {x.get('content') or ''}", 2000)}
-                for x in r.json().get("search_result", []) if x.get("link")]
-    except Exception as exc:
-        log.warning("智谱搜索 [%s] 跳过: %s", query, exc)
-        return []
-
-
 def mirror_lookup(client: genai.Client, picked: list[dict[str, str]]) -> list[dict[str, str]]:
-    """镜像对照联网检索：让模型给出 0-2 条检索词（材料中主体过往在类似事件/另一群体面前的表态做法），用元宝、智谱、Exa 联网检索取回真实材料。失败静默返回空。"""
+    """镜像对照联网检索：让模型给出 0-2 条检索词（材料中主体过往在类似事件/另一群体面前的表态做法），用元宝与 Exa 联网检索取回真实材料。失败静默返回空。"""
     yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
     exa_key = os.environ.get("EXA_API_KEY", "").strip()
-    zp_key = os.environ.get("ZHIPU_API_KEY", "").strip()
-    if not (yb_key or exa_key or zp_key):
+    if not (yb_key or exa_key):
         return []
     try:
         plan = call_gemini_json(client, (
@@ -282,7 +267,6 @@ def mirror_lookup(client: genai.Client, picked: list[dict[str, str]]) -> list[di
             for q in queries:
                 hits = [{"title": it["title"], "url": it["url"], "content": it.get("raw_passage") or it["summary"]}
                         for it in (fetch_yuanbao(session, q, yb_key)[:4] if yb_key else [])]
-                hits += fetch_zhipu(session, q, zp_key) if zp_key else []
                 hits += fetch_exa(session, q, exa_key) if exa_key else []
                 for h in hits:
                     if h["url"] not in seen:
