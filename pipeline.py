@@ -66,22 +66,22 @@ def domain(url: str) -> str:
 
 
 DIGITS_RE = re.compile(r"\d+(?:[.,]\d+)*")
-MARK_RE = re.compile(r"\[(F\d+(?:\s*,\s*F?\d+)*|推)\]")
+MARK_RE = re.compile(r"[\[【［]([^\]】］]*?(?:F\d+|推)[^\]】］]*)[\]】］]")
 SENT_RE = re.compile(r"[^。！？!?\n]+[。！？!?]?(?:\s*\[[^\]]+\])*")
 
 
 def parse_marks(sent: str) -> tuple[set[int], bool]:
     ids, infer = set(), False
     for m in MARK_RE.finditer(sent):
-        if m.group(1) == "推":
+        inner = m.group(1)
+        if "推" in inner:
             infer = True
-        else:
-            ids |= {int(x) for x in re.findall(r"\d+", m.group(1))}
+        ids |= {int(x) for x in re.findall(r"F?\s*(\d+)", inner)}
     return ids, infer
 
 
 def strip_marks(s: str) -> str:
-    return re.sub(r"\s*\[(?:F[\d,\sF]+|推)\]", "", s)
+    return MARK_RE.sub("", s).replace(" 。", "。")
 
 
 def nums(s: str) -> set[str]:
