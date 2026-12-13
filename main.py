@@ -22,17 +22,26 @@ YUANBAO_URL = "https://api.wsa.cloud.tencent.com/SearchPro"
 COLLECT_DEADLINE_SEC, FETCH_DEADLINE_SEC, MAX_HTML_BYTES = 8.0, 8.0, 512 * 1024
 
 RSS_FEEDS = [
-    ("BBC News", "https://feeds.bbci.co.uk/news/rss.xml"),
-    ("New York Post News", "https://nypost.com/news/feed/"),
-    ("New York Post Opinion", "https://nypost.com/opinion/feed/"),
-    ("ProPublica", "https://www.propublica.org/feeds/propublica/main"),
-    ("Nature", "https://www.nature.com/nature.rss"),
-    ("Rest of World", "https://restofworld.org/feed/"),
-    ("Guardian US", "https://www.theguardian.com/us-news/rss"),
-    ("Guardian Business", "https://www.theguardian.com/business/rss"),
+    # 一手文书与监管
     ("SEC Press Releases", "https://www.sec.gov/news/pressreleases.rss"),
     ("FTC Press Releases", "https://www.ftc.gov/feeds/press-release.xml"),
     ("DOJ Press Releases", "https://www.justice.gov/news/rss?type=press_release&m=1"),
+    ("GAO Reports", "https://www.gao.gov/rss/reports.xml"),
+    ("SCOTUSblog", "https://www.scotusblog.com/feed/"),
+    ("Courthouse News", "https://www.courthousenews.com/feed/"),
+    # 调查与深度
+    ("ProPublica", "https://www.propublica.org/feeds/propublica/main"),
+    ("The Marshall Project", "https://www.themarshallproject.org/rss/recent.rss"),
+    ("OCCRP", "https://www.occrp.org/en/feed"),
+    ("Bellingcat", "https://www.bellingcat.com/feed/"),
+    # 科技、医疗、环境、学术
+    ("Rest of World", "https://restofworld.org/feed/"),
+    ("404 Media", "https://www.404media.co/rss/"),
+    ("KFF Health News", "https://kffhealthnews.org/feed/"),
+    ("Grist", "https://grist.org/feed/"),
+    ("Retraction Watch", "https://retractionwatch.com/feed/"),
+    # 社会与族群
+    ("NPR Code Switch", "https://feeds.npr.org/510312/podcast.xml"),
 ]
 RSS_MAX_AGE_DAYS = 30  # 能解析出发布时间且超过 30 天的条目直接丢弃
 CN_TZ = timezone(timedelta(hours=8))
@@ -448,6 +457,7 @@ def main() -> None:
         "硬性要求：核心事件必须发生在最近 7-14 天内；或是最近 30 天内刚发布的一手调查、新论文、新财报、新判决。"
         "坚决剔除：纯历史回顾/随笔、娱乐八卦、体育快讯、常规通稿、鸡汤与冷知识。发布日期未知时根据标题和摘要判断是否新鲜，拿不准就不选。\n"
         f"避开近期已写过的题目：{json.dumps(recent_titles, ensure_ascii=False)}\n"
+        "领域要轮换：如果最近三篇集中在同一类题材（例如族裔与犯罪），这次优先选别的领域（司法、监管、科技、医疗、环境、学术、国际调查等），除非别的领域确实没有好题。\n"
         "从中选出最有反差、最有信息差的 1-3 个候选。全部不合格就 skip。\n"
         f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
         '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"selected_urls":["url1","url2","url3"]}（最多3个，必须原样复制url）。'
