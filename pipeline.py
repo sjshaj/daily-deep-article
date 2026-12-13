@@ -11,7 +11,6 @@ import main as M
 import site_builder
 
 log = logging.getLogger(__name__)
-WEEKLY_MAX = 4
 
 # ---------- 总纲，按环节拆成四份 ----------
 SELECTION_STANDARD = (
@@ -110,14 +109,10 @@ def search(queries: list[str], side: str, seen: set[str]) -> list[dict[str, str]
 # ---------- 主流程（简版）：挑新闻 → 搜事实 → 写 → 发 ----------
 def run(client: genai.Client, history: list[dict], candidates: list[dict], today: str) -> dict | None:
     import os
-    week_ago = (datetime.now(M.CN_TZ) - timedelta(days=6)).strftime("%Y-%m-%d")
-    if os.environ.get("DRY_RUN", "").lower() != "true" and sum(1 for x in history if x.get("date", "") >= week_ago) >= WEEKLY_MAX:
-        log.info("最近 7 天已发 %d 篇，到每周上限。", WEEKLY_MAX)
-        return None
     recent_titles = [x.get("title", "") for x in history[-M.RECENT_DEDUP:] if x.get("title")]
     compact = [{"source": c["source"], "published": c.get("published", "未知"), "title": c["title"], "url": c["url"], "summary": c["summary"]} for c in candidates]
     pick = M.call_gemini_json(client, (
-        f"今天是 {today}。{SELECTION_STANDARD}\n从候选里挑一个最新、最值得写的新闻事件，避开近期写过的题目。"
+        f"今天是 {today}。{SELECTION_STANDARD}\n从候选里挑一个最新、最值得写的新闻事件，避开近期写过的题目。候选里没有值得深写的就不写，url 填空字符串。"
         "主体在海外的搜索词用英文。\n"
         f"近期题目：{json.dumps(recent_titles, ensure_ascii=False)}\n候选：{json.dumps(compact, ensure_ascii=False)}\n"
         '严格输出 JSON：{"url":"原样复制","queries":["4-6 条搜索词：当事方原话、文件数据、前因、对方回应"]}'
