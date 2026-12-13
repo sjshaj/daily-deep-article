@@ -2,10 +2,11 @@ name: Daily Deep Article
 
 on:
   schedule:
-    # 北京时间约 09:23（UTC 01:23），避开整点高峰
-    - cron: "23 1 * * *"
-    # 备用：北京约 10:47 补跑；当天已发则自动跳过
-    - cron: "47 2 * * *"
+    # 每周一篇：北京时间周一 07:13（UTC 周日 23:13）
+    - cron: "13 23 * * 0"
+    # 备用：周一 08:43、11:17 补跑，防 GitHub 漏跑；7 天内已发则自动跳过
+    - cron: "43 0 * * 1"
+    - cron: "17 3 * * 1"
   workflow_dispatch:
     inputs:
       force:
