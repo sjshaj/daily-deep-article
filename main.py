@@ -457,9 +457,8 @@ def main() -> None:
     history = load_history()
     today_cn = datetime.now(CN_TZ).strftime("%Y-%m-%d")
     force = os.environ.get("FORCE_RUN", "").strip().lower() == "true"
-    week_ago = (datetime.now(CN_TZ) - timedelta(days=6)).strftime("%Y-%m-%d")
-    if not force and any(x.get("date", "") >= week_ago for x in history):
-        return log.info("最近 7 天内已发过（每周一篇），跳过。")
+    if not force and any(x.get("date") == today_cn for x in history):
+        return log.info("今天(%s)已发过，跳过。", today_cn)
     recent_titles = [x.get("title", "") for x in history[-RECENT_DEDUP:] if x.get("title")]
     candidates = collect_candidates({x["url"].strip() for x in history if x.get("url")}, recent_titles)
     if not candidates:
@@ -469,8 +468,8 @@ def main() -> None:
     today_str = datetime.now(CN_TZ).strftime("%Y-%m-%d")
     compact = [{"id": i, "source": c["source"], "published": c.get("published", "未知"), "title": c["title"], "url": c["url"], "summary": c["summary"]} for i, c in enumerate(candidates)]
     screen = call_gemini_json(client, (
-        f"今天是 {today_str}。你是追求信息差与反差的新闻主编，每周只发一篇，从过去一周的候选里挑最值得写的那一个。\n"
-        "硬性要求：核心事件必须发生在最近 7-10 天内；或是最近 30 天内刚发布的一手调查、新论文、新财报、新判决。"
+        f"今天是 {today_str}。你是追求信息差与反差的新闻主编，只要“当下正在发生的新事件”。\n"
+        "硬性要求：核心事件必须发生在最近 7-14 天内；或是最近 30 天内刚发布的一手调查、新论文、新财报、新判决。"
         "坚决剔除：纯历史回顾/随笔、娱乐八卦、体育快讯、常规通稿、鸡汤与冷知识。发布日期未知时根据标题和摘要判断是否新鲜，拿不准就不选。\n"
         f"避开近期已写过的题目：{json.dumps(recent_titles, ensure_ascii=False)}\n"
         "领域要轮换：如果最近三篇集中在同一类题材（例如族裔与犯罪），这次优先选别的领域（司法、监管、科技、医疗、环境、学术、国际调查等），除非别的领域确实没有好题。\n"
