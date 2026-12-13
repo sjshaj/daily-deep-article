@@ -341,7 +341,7 @@ def style_hits(text: str) -> list[str]:
     return hits
 
 
-def fetch_exa(session: requests.Session, query: str, api_key: str, n: int = 3) -> list[dict[str, str]]:
+def fetch_exa(session: requests.Session, query: str, api_key: str, n: int = 5) -> list[dict[str, str]]:
     try:
         r = session.post("https://api.exa.ai/search", timeout=(3.0, 12.0), headers={"x-api-key": api_key, "Content-Type": "application/json"},
                          json={"query": query, "numResults": n, "contents": {"text": {"maxCharacters": 2000}}})
@@ -390,7 +390,7 @@ def research(topic: dict[str, str], queries: list[Any]) -> list[dict[str, str]]:
     return out
 
 
-def build_fact_sheet(client: genai.Client, topic: dict[str, str], material: list[dict[str, str]]) -> dict[str, Any] | None:
+def build_fact_sheet(client: genai.Client, topic: dict[str, str], material: list[dict[str, str]]) -> tuple[dict[str, Any] | None, list[str]]:
     """先做事实单，不写正文。每条事实带出处与性质；来源互相矛盾的标冲突；不足 5 条硬事实就轮空。"""
     sheet = call_gemini_json(client, (
         "你是事实核查编辑。只从下面材料里抽事实，不写文章，不加判断。\n"
@@ -398,18 +398,20 @@ def build_fact_sheet(client: genai.Client, topic: dict[str, str], material: list
         "可选 quote（外文原话照抄）。时间、数字、人名、身份要写准。\n"
         "两个来源说法对不上的（日期、数字、谁说的），放进 conflicts，不要挑一个当真。\n"
         "最后写 contradictions：材料里有没有经得起查的矛盾、反常或双重标准？每条要指明靠哪几条事实（用编号）。没有就留空数组，不许硬凑。\n"
+        "再写 gaps：还缺什么才能把这件事讲透（背景前因、对方回应、冲突说法的原始出处、最新进展），每条写成一句具体搜索词，主体在海外用英文，最多 6 条；不缺就留空。\n"
         f"主材料：{json.dumps({'title': topic['title'], 'url': topic['url'], 'published': topic.get('published', '未知'), 'content': topic['full_text']}, ensure_ascii=False)}\n"
         f"检索材料：{json.dumps(material, ensure_ascii=False)}\n"
         '严格输出 JSON：{"facts":[{"id":1,"fact":"...","url":"...","kind":"一手|二手|社媒","quote":""}],'
-        '"conflicts":["..."],"contradictions":[{"point":"...","fact_ids":[1,2]}]}'
+        '"conflicts":["..."],"contradictions":[{"point":"...","fact_ids":[1,2]}],"gaps":["搜索词"]}'
     ), temp=0.1, max_tokens=16384)
     urls = {topic["url"]} | {m.get("url", "") for m in material}
     facts = [f for f in (sheet.get("facts") or []) if isinstance(f, dict) and f.get("url") in urls and str(f.get("fact") or "").strip()]
     contradictions = [c for c in (sheet.get("contradictions") or []) if isinstance(c, dict) and c.get("point")]
     log.info("事实单 %d 条，矛盾点 %d 个，冲突 %d 处", len(facts), len(contradictions), len(sheet.get("conflicts") or []))
+    gaps = [str(g).strip() for g in (sheet.get("gaps") or []) if str(g).strip()][:6]
     if len(facts) < 5 or not contradictions:
-        return None
-    return {"facts": facts, "conflicts": sheet.get("conflicts") or [], "contradictions": contradictions}
+        return None, gaps
+    return {"facts": facts, "conflicts": sheet.get("conflicts") or [], "contradictions": contradictions}, gaps
 
 
 def write_article(client: genai.Client, topic: dict[str, str], facts: dict[str, Any]) -> dict[str, Any]:
@@ -521,7 +523,13 @@ def main() -> None:
     log.info("今日选题: %s | %s", topic["title"], choice.get("reason"))
 
     material = research(topic, choice.get("queries") or [])
-    facts = build_fact_sheet(client, topic, material)
+    facts, gaps = build_fact_sheet(client, topic, material)
+    if gaps:  # 第二轮补搜：搜索不限次数，只为补缺口
+        seen = {m["url"] for m in material}
+        extra = [m for m in research(topic, gaps) if m["url"] not in seen]
+        if extra:
+            material += extra
+            facts, _ = build_fact_sheet(client, topic, material)
     if facts is None:
         return log.info("事实单不足，轮空。")
     res = write_article(client, topic, facts)
