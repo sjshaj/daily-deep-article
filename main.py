@@ -259,53 +259,6 @@ def _sanitize_once(raw_html: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()
 
 
-def fetch_exa(session: requests.Session, query: str, api_key: str, n: int = 4) -> list[dict[str, str]]:
-    try:
-        r = session.post("https://api.exa.ai/search", timeout=(3.0, 12.0), headers={"x-api-key": api_key, "Content-Type": "application/json"},
-                         json={"query": query, "numResults": n, "contents": {"text": {"maxCharacters": 2000}}})
-        r.raise_for_status()
-        return [{"title": clean_text(str(x.get("title") or ""), 200), "url": str(x.get("url") or ""), "content": clean_text(str(x.get("text") or ""), 2000)}
-                for x in r.json().get("results", []) if x.get("url")]
-    except Exception as exc:
-        log.warning("Exa [%s] 跳过: %s", query, exc)
-        return []
-
-
-def mirror_lookup(client: genai.Client, topic: dict[str, str]) -> list[dict[str, str]]:
-    """事实 B：让模型读完事实 A 全文，生成 2 条定向检索词（同一主体过往相反表态 / 反差硬数据 / 反面案例），
-    交给元宝检索（有 EXA_API_KEY 时同时用 Exa 补充海外信源）。失败或无结果返回空，退回仅基于事实 A 写作。"""
-    yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
-    exa_key = os.environ.get("EXA_API_KEY", "").strip()
-    if not (yb_key or exa_key):
-        return []
-    try:
-        plan = call_gemini_json(client, (
-            "你是调查记者。下面是今天选定的新闻事件（事实 A）全文。请针对它生成恰好 2 条精准搜索 Query，用来“翻旧账、找反例”：\n"
-            "1) 查同一机构/政客/平台/企业在过去类似事件里的相反表态或不同做法；\n"
-            "2) 查与事件形成反差的硬数据或反面案例。\n"
-            "Query 要具体到主体名称和事件关键词，像搜索引擎里会输入的那样简短；主体在海外时可用英文。\n"
-            f"事实 A：{json.dumps({'title': topic['title'], 'url': topic['url'], 'published': topic.get('published', '未知'), 'content': topic['full_text'][:6000]}, ensure_ascii=False)}\n"
-            '严格输出 JSON：{"queries":["query1","query2"]}'
-        ), temp=0.2, max_tokens=4096)
-        queries = [str(q).strip() for q in (plan.get("queries") or []) if str(q).strip()][:2]
-        out: list[dict[str, str]] = []
-        with requests.Session() as session:
-            seen: set[str] = {topic["url"]}
-            for q in queries:
-                hits = [{"title": it["title"], "url": it["url"], "published": it.get("published", "未知"), "content": it.get("raw_passage") or it["summary"]}
-                        for it in (fetch_yuanbao(session, q, yb_key)[:5] if yb_key else [])]
-                hits += fetch_exa(session, q, exa_key) if exa_key else []
-                for h in hits:
-                    if h["url"] not in seen:
-                        seen.add(h["url"])
-                        out.append({"query": q, **h})
-        log.info("事实 B 检索 %d 条（Query：%s）", len(out), queries)
-        return out
-    except Exception as exc:
-        log.warning("事实 B 检索跳过: %s", exc)
-        return []
-
-
 def sanitize_telegram_html(raw_html: str, max_len: int = TG_LIMIT) -> str:
     orig = _sanitize_once(raw_html)
     if len(orig) <= max_len:
@@ -379,31 +332,22 @@ def style_hits(text: str) -> list[str]:
     return hits
 
 
-def research(client: genai.Client, topic: dict[str, str], mirror: list[dict[str, str]]) -> list[dict[str, str]]:
-    """立案取证：围绕选题再搜 4 条（经过与时间线、当事人原话、各方反应、最新进展），与对照检索合并。"""
-    yb_key, exa_key = os.environ.get("YUANBAO_API_KEY", "").strip(), os.environ.get("EXA_API_KEY", "").strip()
-    out = list(mirror)
-    try:
-        plan = call_gemini_json(client, (
-            "你是调查记者，要把下面这件事查实。写恰好 4 条简短搜索词，分别查：1) 事件经过与准确时间线；2) 当事人或机构的原话、文件、判决书等一手材料；"
-            "3) 各方反应，包括持不同立场的；4) 最新进展。主体在海外时用英文。\n"
-            f"事件：{json.dumps({'title': topic['title'], 'url': topic['url'], 'content': topic['full_text'][:4000]}, ensure_ascii=False)}\n"
-            '严格输出 JSON：{"queries":["q1","q2","q3","q4"]}'
-        ), temp=0.2, max_tokens=4096)
-        queries = [str(q).strip() for q in (plan.get("queries") or []) if str(q).strip()][:4]
-        seen = {topic["url"]} | {m["url"] for m in out}
-        with requests.Session() as session:
-            for q in queries:
-                hits = [{"title": it["title"], "url": it["url"], "published": it.get("published", "未知"), "content": it.get("raw_passage") or it["summary"]}
-                        for it in (fetch_yuanbao(session, q, yb_key)[:4] if yb_key else [])]
-                hits += fetch_exa(session, q, exa_key, n=3) if exa_key else []
-                for h in hits:
-                    if h["url"] and h["url"] not in seen:
-                        seen.add(h["url"])
-                        out.append({"query": q, **h})
-        log.info("取证共 %d 条材料", len(out))
-    except Exception as exc:
-        log.warning("取证检索部分失败: %s", exc)
+def research(topic: dict[str, str], queries: list[Any]) -> list[dict[str, str]]:
+    """立案取证：只用元宝搜 2-4 条精准搜索词（免费额度），不用付费源。"""
+    yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
+    out: list[dict[str, str]] = []
+    qs = [str(q).strip() for q in queries if str(q).strip()][:4]
+    if not (yb_key and qs):
+        return out
+    seen = {topic["url"]}
+    with requests.Session() as session:
+        for q in qs:
+            for it in fetch_yuanbao(session, q, yb_key)[:5]:
+                if it["url"] and it["url"] not in seen:
+                    seen.add(it["url"])
+                    out.append({"query": q, "title": it["title"], "url": it["url"], "published": it.get("published", "未知"),
+                                "content": it.get("raw_passage") or it["summary"]})
+    log.info("取证 %d 条材料（搜索词：%s）", len(out), qs)
     return out
 
 
@@ -447,43 +391,40 @@ def write_article(client: genai.Client, topic: dict[str, str], facts: dict[str, 
     ), temp=0.6, max_tokens=32768)
 
 
-def fact_check(client: genai.Client, facts: dict[str, Any], article_html: str, allowed_urls: set[str]) -> str | None:
-    """逐句对事实单：对不上的删或改成推断口吻；链接只留事实单里的。删得太多说明稿子靠不住，轮空。"""
-    res = call_gemini_json(client, (
-        "你是核查编辑。把下面正文里每一句事实陈述（数字、时间、人名、身份、引语、因果）对照事实单逐条检查。\n"
-        "事实单里找不到依据的：能删就删；是作者推断的，改成明确的推断口吻。冲突说法被写成确定的，改为不确指。"
-        "只做删改，不新增任何事实，不改文风，不加评语。链接只能指向事实单里的 URL。\n"
-        f"事实单：{json.dumps(facts, ensure_ascii=False)}\n正文：{article_html}\n"
-        '严格输出 JSON：{"unsupported":["被删或改的原句"],"article_html":"改后的完整正文"}'
+TRANSITION_WORDS = ["值得注意的是，", "值得注意的是", "与此同时，", "与此同时", "然而，", "然而", "说白了，", "说白了", "更讽刺的是，", "更讽刺的是",
+                    "讽刺的是，", "总而言之，", "总而言之", "综上所述，", "综上所述"]
+
+
+def check_and_clean(client: genai.Client, facts: dict[str, Any], res: dict[str, Any], allowed_urls: set[str]) -> tuple[str, str] | None:
+    """一次调用：逐句对事实单核查，顺带清掉禁词、套话、对称句和比喻。不多轮打回。之后代码兜底删过渡词、剥事实单外链接。"""
+    title, body = str(res.get("title") or "").strip(), str(res.get("article_html") or "").strip()
+    hits = style_hits(title + "\n" + body)
+    out = call_gemini_json(client, (
+        "你是终审编辑，一遍改完，只删改，不新增事实，不加评语，保留原文的口吻和锋利。\n"
+        "1) 事实核查：正文里每一句事实陈述（数字、时间、人名、身份、引语、因果）对照事实单。找不到依据的删掉；作者推断改成明确的推断口吻；"
+        "冲突说法被写成确定的，改成不确指或写明说法不一；社交平台内容要说明来源性质。链接只能指向事实单里的 URL。\n"
+        "2) 文风清理：删掉过渡套话（然而、与此同时、值得注意的是、说白了、更讽刺的是、总而言之、综上所述等）；对偶、排比、“不是……而是”、“一边……一边”、前者/后者这类对比句拆成平实叙述；"
+        "评论腔比喻（手术刀、遮羞布、挡箭牌、照妖镜、回旋镖等）换成大白话；结尾如果在升华或喊口号，删到停在具体事实或当事人处境上。标题同样处理。\n"
+        f"代码扫到的命中：{json.dumps(hits, ensure_ascii=False)}\n"
+        f"事实单：{json.dumps(facts, ensure_ascii=False)}\n标题：{title}\n正文：{body}\n"
+        '严格输出 JSON：{"unsupported":["被删或改的事实句"],"title":"...","article_html":"改后的完整正文"}'
     ), temp=0.1, max_tokens=32768)
-    fixed = str(res.get("article_html") or "").strip()
-    bad = res.get("unsupported") or []
+    title = str(out.get("title") or title).strip()
+    fixed = str(out.get("article_html") or "").strip()
+    bad = out.get("unsupported") or []
     log.info("核查删改 %d 处", len(bad))
     if not fixed or len(bad) > 6:
         return None
+    for w in TRANSITION_WORDS:
+        fixed = fixed.replace(w, "")
     for m in list(_HREF_RE.finditer(fixed)):
         if m.group(2).strip() not in allowed_urls:
             log.warning("剥离事实单外链接: %s", m.group(2))
             fixed = fixed.replace(m.group(0), "")
-    return fixed
-
-
-def style_pass(client: genai.Client, title: str, article_html: str) -> tuple[str, str] | None:
-    """代码扫禁词和对称句式，命中就让模型只删改命中处；两轮还不过就不发。"""
-    for _ in range(2):
-        hits = style_hits(title + "\n" + article_html)
-        if not hits:
-            return title, article_html
-        log.info("文风命中: %s", hits)
-        res = call_gemini_json(client, (
-            "下面这篇稿子里有这些违规表达，逐个改掉：过渡词直接删；对偶、对比、排比句拆成平实的叙述句；比喻换成大白话。"
-            "只改命中的地方，不新增事实，不加评语，链接原样保留。\n"
-            f"违规：{json.dumps(hits, ensure_ascii=False)}\n标题：{title}\n正文：{article_html}\n"
-            '严格输出 JSON：{"title":"...","article_html":"..."}'
-        ), temp=0.2, max_tokens=32768)
-        title = str(res.get("title") or title).strip()
-        article_html = str(res.get("article_html") or article_html).strip()
-    return (title, article_html) if not style_hits(title + "\n" + article_html) else None
+    left = style_hits(title + "\n" + fixed)
+    if left:
+        log.warning("终审后仍有文风命中（不打回，照发）: %s", left)
+    return title, fixed
 
 
 def main() -> None:
@@ -520,24 +461,22 @@ def main() -> None:
         return log.info("初筛未匹配有效 URL，轮空。")
 
     fetch_top_texts(picked)
-    if len(picked) == 1:
-        topic = picked[0]
-    else:
-        choice = call_gemini_json(client, (
-            f"今天是 {today_str}。下面是 {len(picked)} 个候选新闻的完整正文。读完后确定今日唯一选题（事实 A）："
-            "核心事件最新鲜、反差最强、最能剖开权力/媒体/平台/制度中双重标准与利益算计的那一个。"
-            "若正文显示事件其实是旧闻或回顾文、或材料太薄写不出东西，就不要选它；全部不合格则 skip。\n"
-            f"候选：{json.dumps([{'url': c['url'], 'source': c['source'], 'published': c.get('published', '未知'), 'title': c['title'], 'content': c['full_text'][:5000]} for c in picked], ensure_ascii=False)}\n"
-            '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"url":"原样复制的url","reason":"..."}'
-        ), temp=0.2, max_tokens=16384)
-        if choice.get("skip") is True:
-            return log.info("定题轮空: %s", choice.get("reason"))
-        topic = next((c for c in picked if c["url"] == str(choice.get("url") or "").strip()), None)
-        if topic is None:
-            return log.info("定题未匹配有效 URL，轮空。")
-        log.info("今日选题（事实 A）: %s | %s", topic["title"], choice.get("reason"))
+    choice = call_gemini_json(client, (
+        f"今天是 {today_str}。下面是 {len(picked)} 个候选新闻的完整正文。先确定今日唯一选题："
+        "核心事件新鲜、有硬事实、能看出权力/媒体/平台/制度里的双重标准或反常的那一个。旧闻、回顾文、材料太薄的不选；全部不合格就 skip。\n"
+        "选定后，为把这件事查实写 2-4 条精准搜索词（重质不重量），只查最关键的缺口：当事人或机构的原话与文件、准确时间线、同一主体过去相反的说法或做法、最新进展。"
+        "搜索词要具体到人名机构和事件关键词，主体在海外时用英文。\n"
+        f"候选：{json.dumps([{'url': c['url'], 'source': c['source'], 'published': c.get('published', '未知'), 'title': c['title'], 'content': c['full_text'][:5000]} for c in picked], ensure_ascii=False)}\n"
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"url":"原样复制的url","reason":"...","queries":["q1","q2"]}'
+    ), temp=0.2, max_tokens=8192)
+    if choice.get("skip") is True:
+        return log.info("定题轮空: %s", choice.get("reason"))
+    topic = next((c for c in picked if c["url"] == str(choice.get("url") or "").strip()), None)
+    if topic is None:
+        return log.info("定题未匹配有效 URL，轮空。")
+    log.info("今日选题: %s | %s", topic["title"], choice.get("reason"))
 
-    material = research(client, topic, mirror_lookup(client, topic))
+    material = research(topic, choice.get("queries") or [])
     facts = build_fact_sheet(client, topic, material)
     if facts is None:
         return log.info("事实单不足，轮空。")
@@ -546,14 +485,10 @@ def main() -> None:
         return log.info("精写轮空: %s", res.get("reason"))
     log.info("切口: %s", res.get("angle"))
     allowed = {topic["url"]} | {f.get("url", "") for f in facts["facts"]}
-    checked = fact_check(client, facts, str(res.get("article_html") or ""), allowed)
+    checked = check_and_clean(client, facts, res, allowed)
     if checked is None:
         return log.info("核查不过，轮空。")
-    res["article_html"] = checked
-    styled = style_pass(client, str(res.get("title") or ""), checked)
-    if styled is None:
-        return log.info("文风扫描两轮仍不过，轮空。")
-    res["title"], res["article_html"] = styled
+    res["title"], res["article_html"] = checked
 
     title, src_url, raw_html = str(res.get("title") or "").strip(), str(res.get("source_url") or "").strip(), str(res.get("article_html") or "").strip()
     if not (title and src_url and raw_html):
