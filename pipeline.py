@@ -285,7 +285,8 @@ def review(client: genai.Client, title: str, sections: list[list[tuple[str, str]
 # ---------- 主流程 ----------
 def run(client: genai.Client, history: list[dict], candidates: list[dict], today: str) -> dict | None:
     week_ago = (datetime.now(M.CN_TZ) - timedelta(days=6)).strftime("%Y-%m-%d")
-    if sum(1 for x in history if x.get("date", "") >= week_ago) >= WEEKLY_MAX:
+    import os
+    if os.environ.get("DRY_RUN", "").lower() != "true" and sum(1 for x in history if x.get("date", "") >= week_ago) >= WEEKLY_MAX:
         log.info("最近 7 天已发 %d 篇，到每周上限，轮空。", WEEKLY_MAX)
         return None
     recent = history[-12:]

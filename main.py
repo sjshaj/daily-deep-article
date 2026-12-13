@@ -387,6 +387,9 @@ def main() -> None:
     res = pipeline.run(client, history, candidates, today_str)
     if res is None:
         return log.info("本次轮空。")
+    if os.environ.get("DRY_RUN", "").lower() == "true":
+        log.info("试跑不发布。成稿如下：\nTITLE: %s\nSUMMARY: %s\nARTICLE:\n%s", res["title"], res["summary"], res["article_html"])
+        return
     now = datetime.now(CN_TZ)
     today = now.strftime("%Y-%m-%d")
     slug = None

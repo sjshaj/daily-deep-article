@@ -12,6 +12,10 @@ on:
         description: "当天已发也强制再跑一次"
         type: boolean
         default: false
+      dry_run:
+        description: "试跑：完整走流程但不发布"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -43,6 +47,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           FORCE_RUN: ${{ inputs.force }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: python main.py
 
       - name: Commit history.json and site (docs/)
