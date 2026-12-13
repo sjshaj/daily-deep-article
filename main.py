@@ -341,21 +341,36 @@ def style_hits(text: str) -> list[str]:
     return hits
 
 
+def fetch_exa(session: requests.Session, query: str, api_key: str, n: int = 3) -> list[dict[str, str]]:
+    try:
+        r = session.post("https://api.exa.ai/search", timeout=(3.0, 12.0), headers={"x-api-key": api_key, "Content-Type": "application/json"},
+                         json={"query": query, "numResults": n, "contents": {"text": {"maxCharacters": 2000}}})
+        r.raise_for_status()
+        return [{"title": clean_text(str(x.get("title") or ""), 200), "url": str(x.get("url") or ""), "published": str(x.get("publishedDate") or "未知")[:10],
+                 "content": clean_text(str(x.get("text") or ""), 2000)} for x in r.json().get("results", []) if x.get("url")]
+    except Exception as exc:
+        log.warning("Exa [%s] 跳过: %s", query, exc)
+        return []
+
+
 def research(topic: dict[str, str], queries: list[Any]) -> list[dict[str, str]]:
-    """立案取证：只用元宝搜 2-4 条精准搜索词（免费额度），不用付费源。"""
+    """立案取证：2-4 条精准搜索词，元宝（中文网页）和 Exa（海外一手材料，免费额度）各搜一遍。"""
     yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
+    exa_key = os.environ.get("EXA_API_KEY", "").strip()
     out: list[dict[str, str]] = []
     qs = [str(q).strip() for q in queries if str(q).strip()][:4]
-    if not (yb_key and qs):
+    if not ((yb_key or exa_key) and qs):
         return out
     seen = {topic["url"]}
     with requests.Session() as session:
         for q in qs:
-            for it in fetch_yuanbao(session, q, yb_key)[:5]:
-                if it["url"] and it["url"] not in seen:
-                    seen.add(it["url"])
-                    out.append({"query": q, "title": it["title"], "url": it["url"], "published": it.get("published", "未知"),
-                                "content": it.get("raw_passage") or it["summary"]})
+            hits = [{"title": it["title"], "url": it["url"], "published": it.get("published", "未知"), "content": it.get("raw_passage") or it["summary"]}
+                    for it in (fetch_yuanbao(session, q, yb_key)[:4] if yb_key else [])]
+            hits += fetch_exa(session, q, exa_key) if exa_key else []
+            for h in hits:
+                if h["url"] and h["url"] not in seen:
+                    seen.add(h["url"])
+                    out.append({"query": q, **h})
     log.info("取证 %d 条材料（搜索词：%s）", len(out), qs)
     return out
 
