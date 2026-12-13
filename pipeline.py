@@ -279,7 +279,7 @@ def review(client: genai.Client, title: str, sections: list[list[tuple[str, str]
         f"命题：{card['thesis']}\n最强反驳：{json.dumps(led.get('rebuttal') or {}, ensure_ascii=False)}\n账本：{json.dumps(facts, ensure_ascii=False)}\n"
         f"标题：{title}\n正文（按节）：{json.dumps(numbered, ensure_ascii=False)}\n"
         '严格输出 JSON：{"hard":{"cost_concrete":true,"both_ends_sourced":true,"rebuttal_addressed":true,"no_motive":true,"swap_test":true},"overreach":["S3"],"notes":"..."}'
-    ), temp=0.1, max_tokens=8192, models=(M.FALLBACK_MODEL, M.FALLBACK_MODEL))
+    ), temp=0.1, max_tokens=8192)
 
 
 # ---------- 主流程 ----------
