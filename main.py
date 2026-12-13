@@ -184,9 +184,9 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str] | None = No
     return deduped
 
 
-def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_tokens: int = 16384) -> dict[str, Any]:
+def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_tokens: int = 16384, models: tuple[str, ...] | None = None) -> dict[str, Any]:
     last_err: Exception | None = None
-    for model in (PRIMARY_MODEL, FALLBACK_MODEL, FALLBACK_MODEL):
+    for model in (models or (PRIMARY_MODEL, FALLBACK_MODEL, FALLBACK_MODEL)):
         if last_err is not None and "503" in str(last_err):
             time.sleep(30)
         try:
@@ -368,106 +368,6 @@ def chinese_coverage(url_queries: dict[str, str]) -> dict[str, list[dict[str, st
     return out
 
 
-def research(topic: dict[str, str], queries: list[Any]) -> list[dict[str, str]]:
-    """立案取证：2-4 条精准搜索词，元宝（中文网页）和 Exa（海外一手材料，免费额度）各搜一遍。"""
-    yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
-    exa_key = os.environ.get("EXA_API_KEY", "").strip()
-    out: list[dict[str, str]] = []
-    qs = [str(q).strip() for q in queries if str(q).strip()][:6]
-    if not ((yb_key or exa_key) and qs):
-        return out
-    seen = {topic["url"]}
-    with requests.Session() as session:
-        for q in qs:
-            hits = [{"title": it["title"], "url": it["url"], "published": it.get("published", "未知"), "content": it.get("raw_passage") or it["summary"]}
-                    for it in (fetch_yuanbao(session, q, yb_key)[:5] if yb_key else [])]
-            hits += fetch_exa(session, q, exa_key) if exa_key else []
-            for h in hits:
-                if h["url"] and h["url"] not in seen:
-                    seen.add(h["url"])
-                    out.append({"query": q, **h})
-    log.info("取证 %d 条材料（搜索词：%s）", len(out), qs)
-    return out
-
-
-def build_fact_sheet(client: genai.Client, topic: dict[str, str], material: list[dict[str, str]]) -> tuple[dict[str, Any] | None, list[str]]:
-    """先做事实单，不写正文。每条事实带出处与性质；来源互相矛盾的标冲突；不足 5 条硬事实就轮空。"""
-    sheet = call_gemini_json(client, (
-        "你是事实核查编辑。只从下面材料里抽事实，不写文章，不加判断。\n"
-        "每条事实一句话，带：url（必须原样复制材料里的 URL）、kind（一手=当事人原话/官方文件/判决/数据；二手=媒体转述；社媒=社交平台帖子或视频）、"
-        "可选 quote（外文原话照抄）。时间、数字、人名、身份要写准。\n"
-        "两个来源说法对不上的（日期、数字、谁说的），放进 conflicts，不要挑一个当真。\n"
-        "最后写 contradictions：材料里有没有经得起查的矛盾、反常或双重标准？每条要指明靠哪几条事实（用编号）。没有就留空数组，不许硬凑。\n"
-        "再写 gaps：还缺什么才能把这件事讲透（背景前因、对方回应、冲突说法的原始出处、最新进展），每条写成一句具体搜索词，主体在海外用英文，最多 6 条；不缺就留空。\n"
-        f"主材料：{json.dumps({'title': topic['title'], 'url': topic['url'], 'published': topic.get('published', '未知'), 'content': topic['full_text']}, ensure_ascii=False)}\n"
-        f"检索材料：{json.dumps(material, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"facts":[{"id":1,"fact":"...","url":"...","kind":"一手|二手|社媒","quote":""}],'
-        '"conflicts":["..."],"contradictions":[{"point":"...","fact_ids":[1,2]}],"gaps":["搜索词"]}'
-    ), temp=0.1, max_tokens=16384)
-    urls = {topic["url"]} | {m.get("url", "") for m in material}
-    facts = [f for f in (sheet.get("facts") or []) if isinstance(f, dict) and f.get("url") in urls and str(f.get("fact") or "").strip()]
-    contradictions = [c for c in (sheet.get("contradictions") or []) if isinstance(c, dict) and c.get("point")]
-    log.info("事实单 %d 条，矛盾点 %d 个，冲突 %d 处", len(facts), len(contradictions), len(sheet.get("conflicts") or []))
-    gaps = [str(g).strip() for g in (sheet.get("gaps") or []) if str(g).strip()][:6]
-    if len(facts) < 5 or not contradictions:
-        return None, gaps
-    return {"facts": facts, "conflicts": sheet.get("conflicts") or [], "contradictions": contradictions}, gaps
-
-
-def write_article(client: genai.Client, topic: dict[str, str], facts: dict[str, Any]) -> dict[str, Any]:
-    return call_gemini_json(client, (
-        "你是跑过现场的老记者，在跟朋友复盘一件事。下面是查实过的事实单。先从 contradictions 里挑一个最站得住的点当切口，写进 angle；再写一篇中文短文。\n"
-        "只能用事实单里的东西：数字、时间、人名、引语都不许超出事实单。conflicts 里有冲突的说法，要么不确指，要么写明“说法不一”。"
-        "kind 为社媒的，行文里要说明是社交平台上流传的内容。你自己的推断要写明是推断。\n"
-        "观点靠事实的排列带出来，少下评语。站普通人常识，不用学术词和黑话。篇幅看材料，不注水。\n"
-        "文风纪律（最高优先级）：1) 不写对偶、排比、对比句（一边……一边、一个在……一个在、前者/后者、一方面/另一方面、不是……而是、再……的……再……的）；"
-        "2) 不用比喻，尤其评论腔比喻（手术刀、遮羞布、挡箭牌、照妖镜、回旋镖之类），直接用大白话说；"
-        "3) 不用过渡套话（然而、与此同时、值得注意的是、说白了、更讽刺的是、总而言之、综上所述），段落靠事实和时间往前走；"
-        "4) 结尾不升华、不喊口号、不讲道理，停在一个具体事实、一个反问或当事人的处境上；"
-        "5) 段落长短不齐，可以一两句话一段，多用口语短句；6) 标题也照这些规矩，说清是什么事，不要金句。\n"
-        f"语气范文（只学语气和节奏，不得引用其中任何事实）：\n{STYLE_SAMPLE}\n"
-        "格式：Telegram HTML（仅 <b> <i> <a href> <blockquote>），不要【】、列表、小标题；信源用 <a href=\"事实单里的URL\">自然锚文本</a> 嵌在句子里。\n"
-        f"主材料 URL：{topic['url']}\n事实单：{json.dumps(facts, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"angle":"...","title":"标题","source_url":"主材料 URL","article_html":"<b>标题</b>\\n\\n正文..."}'
-    ), temp=0.6, max_tokens=32768)
-
-
-TRANSITION_WORDS = ["值得注意的是，", "值得注意的是", "与此同时，", "与此同时", "然而，", "然而", "说白了，", "说白了", "更讽刺的是，", "更讽刺的是",
-                    "讽刺的是，", "总而言之，", "总而言之", "综上所述，", "综上所述"]
-
-
-def check_and_clean(client: genai.Client, facts: dict[str, Any], res: dict[str, Any], allowed_urls: set[str]) -> tuple[str, str] | None:
-    """一次调用：逐句对事实单核查，顺带清掉禁词、套话、对称句和比喻。不多轮打回。之后代码兜底删过渡词、剥事实单外链接。"""
-    title, body = str(res.get("title") or "").strip(), str(res.get("article_html") or "").strip()
-    hits = style_hits(title + "\n" + body)
-    out = call_gemini_json(client, (
-        "你是终审编辑，一遍改完，只删改，不新增事实，不加评语，保留原文的口吻和锋利。\n"
-        "1) 事实核查：正文里每一句事实陈述（数字、时间、人名、身份、引语、因果）对照事实单。找不到依据的删掉；作者推断改成明确的推断口吻；"
-        "冲突说法被写成确定的，改成不确指或写明说法不一；社交平台内容要说明来源性质。链接只能指向事实单里的 URL。\n"
-        "2) 文风清理：删掉过渡套话（然而、与此同时、值得注意的是、说白了、更讽刺的是、总而言之、综上所述等）；对偶、排比、“不是……而是”、“一边……一边”、前者/后者这类对比句拆成平实叙述；"
-        "评论腔比喻（手术刀、遮羞布、挡箭牌、照妖镜、回旋镖等）换成大白话；结尾如果在升华或喊口号，删到停在具体事实或当事人处境上。标题同样处理。\n"
-        f"代码扫到的命中：{json.dumps(hits, ensure_ascii=False)}\n"
-        f"事实单：{json.dumps(facts, ensure_ascii=False)}\n标题：{title}\n正文：{body}\n"
-        '严格输出 JSON：{"unsupported":["被删或改的事实句"],"title":"...","article_html":"改后的完整正文"}'
-    ), temp=0.1, max_tokens=32768)
-    title = str(out.get("title") or title).strip()
-    fixed = str(out.get("article_html") or "").strip()
-    bad = out.get("unsupported") or []
-    log.info("核查删改 %d 处", len(bad))
-    if not fixed or len(bad) > 6:
-        return None
-    for w in TRANSITION_WORDS:
-        fixed = fixed.replace(w, "")
-    for m in list(_HREF_RE.finditer(fixed)):
-        if m.group(2).strip() not in allowed_urls:
-            log.warning("剥离事实单外链接: %s", m.group(2))
-            fixed = fixed.replace(m.group(0), "")
-    left = style_hits(title + "\n" + fixed)
-    if left:
-        log.warning("终审后仍有文风命中（不打回，照发）: %s", left)
-    return title, fixed
-
-
 def main() -> None:
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         raise RuntimeError("缺少 GEMINI_API_KEY")
@@ -483,88 +383,29 @@ def main() -> None:
 
     client = genai.Client()
     today_str = datetime.now(CN_TZ).strftime("%Y-%m-%d")
-    compact = [{"id": i, "source": c["source"], "published": c.get("published", "未知"), "title": c["title"], "url": c["url"], "summary": c["summary"]} for i, c in enumerate(candidates)]
-    screen = call_gemini_json(client, (
-        f"今天是 {today_str}。你是追求信息差与反差的新闻主编，只要“当下正在发生的新事件”。\n"
-        "硬性要求：核心事件必须发生在最近 7-14 天内；或是最近 30 天内刚发布的一手调查、新论文、新财报、新判决。"
-        "坚决剔除：纯历史回顾/随笔、娱乐八卦、体育快讯、常规通稿、鸡汤与冷知识。发布日期未知时根据标题和摘要判断是否新鲜，拿不准就不选。\n"
-        f"避开近期已写过的题目：{json.dumps(recent_titles, ensure_ascii=False)}\n"
-        "领域要轮换：如果最近三篇集中在同一类题材（例如族裔与犯罪），这次优先选别的领域（司法、监管、科技、医疗、环境、学术、国际调查等），除非别的领域确实没有好题。\n"
-        "门槛卡严，宁缺毋滥：只选同时满足三条的候选——①中文圈可能少见（不是国内已大量转载的国际大新闻）；②有真实反差（同一主体说一套做一套、官方说法与证据相反、制度承诺与结果相反）；③证据链扎实（有文件、判决、数据、当事人原话，不是单一匿名信源）。"
-        "从中选出 1-3 个候选，并为每个写一条中文搜索词（人名机构的中文译名 + 事件关键词），用来查中文网是否已有报道。全部不合格就 skip。\n"
-        f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"selected":[{"url":"原样复制的url","cn_query":"中文搜索词"}]}（最多3个）。'
-    ), temp=0.2, max_tokens=16384)
-    if screen.get("skip") is True:
-        return log.info("初筛轮空: %s", screen.get("reason"))
-
-    url_map = {c["url"]: c for c in candidates}
-    sel = [x for x in (screen.get("selected") or []) if isinstance(x, dict) and str(x.get("url") or "").strip() in url_map][:3]
-    picked = list({str(x["url"]).strip(): url_map[str(x["url"]).strip()] for x in sel}.values())
-    if not picked:
-        return log.info("初筛未匹配有效 URL，轮空。")
-
-    fetch_top_texts(picked)
-    cn_cover = chinese_coverage({str(x["url"]).strip(): str(x.get("cn_query") or "").strip() for x in sel})
-    choice = call_gemini_json(client, (
-        f"今天是 {today_str}。下面是 {len(picked)} 个候选新闻的完整正文。先确定今日唯一选题："
-        "必须同时满足三条：①中文圈少见——看下面每个候选的“中文网已有报道”，如果已有多篇中文报道把来龙去脉讲清楚（不只是一两条快讯转述），就不选；②有真实反差；③证据链扎实。任一条不过就不选，全部不过就 skip，宁缺毋滥。\n"
-        "选定后写 4-6 条精准搜索词：至少 2 条查背景（这件事的前因、此前的关键节点，让不了解的中文读者看得懂分量），其余查关键缺口：当事人或机构的原话与文件、准确时间线、同一主体过去相反的说法或做法、最新进展。"
-        "搜索词要具体到人名机构和事件关键词，主体在海外时用英文。\n"
-        f"候选：{json.dumps([{'url': c['url'], 'source': c['source'], 'published': c.get('published', '未知'), 'title': c['title'], 'content': c['full_text'][:5000]} for c in picked], ensure_ascii=False)}\n"
-        f"中文网已有报道（元宝搜索，按候选 url 分组）：{json.dumps(cn_cover, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"url":"原样复制的url","reason":"分别说明三条门槛为何都过","queries":["q1","q2"]}'
-    ), temp=0.2, max_tokens=8192)
-    if choice.get("skip") is True:
-        return log.info("定题轮空: %s", choice.get("reason"))
-    topic = next((c for c in picked if c["url"] == str(choice.get("url") or "").strip()), None)
-    if topic is None:
-        return log.info("定题未匹配有效 URL，轮空。")
-    log.info("今日选题: %s | %s", topic["title"], choice.get("reason"))
-
-    material = research(topic, choice.get("queries") or [])
-    facts, gaps = build_fact_sheet(client, topic, material)
-    if gaps:  # 第二轮补搜：搜索不限次数，只为补缺口
-        seen = {m["url"] for m in material}
-        extra = [m for m in research(topic, gaps) if m["url"] not in seen]
-        if extra:
-            material += extra
-            facts, _ = build_fact_sheet(client, topic, material)
-    if facts is None:
-        return log.info("事实单不足，轮空。")
-    res = write_article(client, topic, facts)
-    if res.get("skip") is True:
-        return log.info("精写轮空: %s", res.get("reason"))
-    log.info("切口: %s", res.get("angle"))
-    allowed = {topic["url"]} | {f.get("url", "") for f in facts["facts"]}
-    checked = check_and_clean(client, facts, res, allowed)
-    if checked is None:
-        return log.info("核查不过，轮空。")
-    res["title"], res["article_html"] = checked
-
-    title, src_url, raw_html = str(res.get("title") or "").strip(), str(res.get("source_url") or "").strip(), str(res.get("article_html") or "").strip()
-    if not (title and src_url and raw_html):
-        raise RuntimeError(f"成稿字段缺失: {res}")
-
-    tg_html = sanitize_telegram_html(raw_html)
+    import pipeline
+    res = pipeline.run(client, history, candidates, today_str)
+    if res is None:
+        return log.info("本次轮空。")
     now = datetime.now(CN_TZ)
     today = now.strftime("%Y-%m-%d")
-    tg_err = None
-    try:
-        send_telegram(tg_html)
-    except Exception as exc:  # Telegram 失败也先保住网站和 history
-        tg_err = exc
-        log.error("Telegram 推送失败: %s", exc)
-    try:  # 网站失败不影响已推送的 Telegram
-        site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": title,
-                              "source_url": src_url, "html": sanitize_telegram_html(raw_html, max_len=20000)})
+    slug = None
+    try:  # 先发网站，Telegram 要带全文链接
+        slug = site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": res["title"],
+                                     "source_url": res["source_url"], "html": sanitize_telegram_html(res["article_html"], max_len=60000)})
     except Exception as exc:
         log.warning("网站生成失败: %s", exc)
-    HISTORY_FILE.write_text(json.dumps((history + [{"date": today, "title": title, "url": src_url}])[-MAX_HISTORY:], ensure_ascii=False, indent=2) + "\n", "utf-8")
+    link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">读全文</a>' if slug else ""
+    tg_err = None
+    try:
+        send_telegram(sanitize_telegram_html(f"<b>{html.escape(res['title'])}</b>\n\n{res['summary']}", max_len=TG_LIMIT - 200) + link)
+    except Exception as exc:
+        tg_err = exc
+        log.error("Telegram 推送失败: %s", exc)
+    HISTORY_FILE.write_text(json.dumps((history + [{"date": today, "title": res["title"], "url": res["source_url"], "target": res.get("target"), "thesis": res.get("thesis")}])[-MAX_HISTORY:], ensure_ascii=False, indent=2) + "\n", "utf-8")
     if tg_err:
         raise RuntimeError(f"网站已发布，但 Telegram 失败: {tg_err}")
-    log.info("推送成功并已更新 history.json。")
-
+    log.info("发布成功：%s", res["title"])
 
 if __name__ == "__main__":
     main()

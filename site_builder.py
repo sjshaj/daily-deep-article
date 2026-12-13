@@ -54,7 +54,7 @@ def _desc(p: dict) -> str:
     return t[:110]
 
 
-def publish(post: dict) -> None:
+def publish(post: dict) -> str:
     """post: date, title, source_url, html（已净化）。同日重复发布会覆盖。"""
     (DOCS / "posts").mkdir(parents=True, exist_ok=True)
     (DOCS / "p").mkdir(parents=True, exist_ok=True)
@@ -66,6 +66,7 @@ def publish(post: dict) -> None:
         post['slug'] = f"{post['date']}-{n}"
     (DOCS / "posts" / f"{post.get('slug', post['date'])}.json").write_text(json.dumps(post, ensure_ascii=False, indent=1) + "\n", "utf-8")
     rebuild()
+    return post.get('slug', post['date'])
 
 
 def rebuild() -> None:
