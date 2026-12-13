@@ -357,6 +357,135 @@ def send_telegram(html_text: str) -> None:
         log.warning("Telegram 部分失败: %s", e)
 
 
+STYLE_SAMPLE = (
+    "梁杰财42岁，广东人，在纽约当厨师。那天晚上，他刚上完11个小时的班，坐D线地铁回家。\n\n"
+    "三个未成年人在车厢里找上他。他跑下车，被追上，打倒在布鲁克林的站台上。视频里，那个12岁的男孩跳起来朝他头上踩。\n\n"
+    "12月4日，他死在医院。\n\n"
+    "那个男孩差几天满13岁。按纽约的法律，他最多在少年机构关18个月，法官可以再延长。家属想改这条法。家属律师的原话是：“夺走一个人的命，18个月不够。”\n\n"
+    "就这么一个要求。"
+)
+BANNED_WORDS = ["然而", "与此同时", "值得注意的是", "值得关注", "引发热议", "说白了", "更讽刺的是", "讽刺的是", "总而言之", "综上所述",
+                "手术刀", "遮羞布", "装饰画", "挡箭牌", "递台阶", "照妖镜", "回旋镖", "不禁让人", "耐人寻味", "细思极恐", "不言而喻",
+                "前者", "后者", "一方面", "另一方面", "【", "】"]
+SYMMETRY_RES = [re.compile(p) for p in (r"一边[^。！？\n]{1,20}一边", r"一个在[^。！？\n]{1,20}一个在", r"再[^。！？\n]{1,8}的[^。！？\n]{0,20}再[^。！？\n]{1,8}的",
+                                         r"不是[^。！？\n]{1,15}，而是")]
+
+
+def style_hits(text: str) -> list[str]:
+    plain = re.sub(r"<[^>]+>", "", text)
+    hits = [w for w in BANNED_WORDS if w in plain]
+    for rx in SYMMETRY_RES:
+        hits += [m.group(0) for m in rx.finditer(plain)]
+    return hits
+
+
+def research(client: genai.Client, topic: dict[str, str], mirror: list[dict[str, str]]) -> list[dict[str, str]]:
+    """立案取证：围绕选题再搜 4 条（经过与时间线、当事人原话、各方反应、最新进展），与对照检索合并。"""
+    yb_key, exa_key = os.environ.get("YUANBAO_API_KEY", "").strip(), os.environ.get("EXA_API_KEY", "").strip()
+    out = list(mirror)
+    try:
+        plan = call_gemini_json(client, (
+            "你是调查记者，要把下面这件事查实。写恰好 4 条简短搜索词，分别查：1) 事件经过与准确时间线；2) 当事人或机构的原话、文件、判决书等一手材料；"
+            "3) 各方反应，包括持不同立场的；4) 最新进展。主体在海外时用英文。\n"
+            f"事件：{json.dumps({'title': topic['title'], 'url': topic['url'], 'content': topic['full_text'][:4000]}, ensure_ascii=False)}\n"
+            '严格输出 JSON：{"queries":["q1","q2","q3","q4"]}'
+        ), temp=0.2, max_tokens=4096)
+        queries = [str(q).strip() for q in (plan.get("queries") or []) if str(q).strip()][:4]
+        seen = {topic["url"]} | {m["url"] for m in out}
+        with requests.Session() as session:
+            for q in queries:
+                hits = [{"title": it["title"], "url": it["url"], "published": it.get("published", "未知"), "content": it.get("raw_passage") or it["summary"]}
+                        for it in (fetch_yuanbao(session, q, yb_key)[:4] if yb_key else [])]
+                hits += fetch_exa(session, q, exa_key, n=3) if exa_key else []
+                for h in hits:
+                    if h["url"] and h["url"] not in seen:
+                        seen.add(h["url"])
+                        out.append({"query": q, **h})
+        log.info("取证共 %d 条材料", len(out))
+    except Exception as exc:
+        log.warning("取证检索部分失败: %s", exc)
+    return out
+
+
+def build_fact_sheet(client: genai.Client, topic: dict[str, str], material: list[dict[str, str]]) -> dict[str, Any] | None:
+    """先做事实单，不写正文。每条事实带出处与性质；来源互相矛盾的标冲突；不足 5 条硬事实就轮空。"""
+    sheet = call_gemini_json(client, (
+        "你是事实核查编辑。只从下面材料里抽事实，不写文章，不加判断。\n"
+        "每条事实一句话，带：url（必须原样复制材料里的 URL）、kind（一手=当事人原话/官方文件/判决/数据；二手=媒体转述；社媒=社交平台帖子或视频）、"
+        "可选 quote（外文原话照抄）。时间、数字、人名、身份要写准。\n"
+        "两个来源说法对不上的（日期、数字、谁说的），放进 conflicts，不要挑一个当真。\n"
+        "最后写 contradictions：材料里有没有经得起查的矛盾、反常或双重标准？每条要指明靠哪几条事实（用编号）。没有就留空数组，不许硬凑。\n"
+        f"主材料：{json.dumps({'title': topic['title'], 'url': topic['url'], 'published': topic.get('published', '未知'), 'content': topic['full_text']}, ensure_ascii=False)}\n"
+        f"检索材料：{json.dumps(material, ensure_ascii=False)}\n"
+        '严格输出 JSON：{"facts":[{"id":1,"fact":"...","url":"...","kind":"一手|二手|社媒","quote":""}],'
+        '"conflicts":["..."],"contradictions":[{"point":"...","fact_ids":[1,2]}]}'
+    ), temp=0.1, max_tokens=16384)
+    urls = {topic["url"]} | {m.get("url", "") for m in material}
+    facts = [f for f in (sheet.get("facts") or []) if isinstance(f, dict) and f.get("url") in urls and str(f.get("fact") or "").strip()]
+    contradictions = [c for c in (sheet.get("contradictions") or []) if isinstance(c, dict) and c.get("point")]
+    log.info("事实单 %d 条，矛盾点 %d 个，冲突 %d 处", len(facts), len(contradictions), len(sheet.get("conflicts") or []))
+    if len(facts) < 5 or not contradictions:
+        return None
+    return {"facts": facts, "conflicts": sheet.get("conflicts") or [], "contradictions": contradictions}
+
+
+def write_article(client: genai.Client, topic: dict[str, str], facts: dict[str, Any]) -> dict[str, Any]:
+    return call_gemini_json(client, (
+        "你是跑过现场的老记者，在跟朋友复盘一件事。下面是查实过的事实单。先从 contradictions 里挑一个最站得住的点当切口，写进 angle；再写一篇中文短文。\n"
+        "只能用事实单里的东西：数字、时间、人名、引语都不许超出事实单。conflicts 里有冲突的说法，要么不确指，要么写明“说法不一”。"
+        "kind 为社媒的，行文里要说明是社交平台上流传的内容。你自己的推断要写明是推断。\n"
+        "观点靠事实的排列带出来，少下评语。站普通人常识，不用学术词和黑话。篇幅看材料，不注水。\n"
+        "文风纪律（最高优先级）：1) 不写对偶、排比、对比句（一边……一边、一个在……一个在、前者/后者、一方面/另一方面、不是……而是、再……的……再……的）；"
+        "2) 不用比喻，尤其评论腔比喻（手术刀、遮羞布、挡箭牌、照妖镜、回旋镖之类），直接用大白话说；"
+        "3) 不用过渡套话（然而、与此同时、值得注意的是、说白了、更讽刺的是、总而言之、综上所述），段落靠事实和时间往前走；"
+        "4) 结尾不升华、不喊口号、不讲道理，停在一个具体事实、一个反问或当事人的处境上；"
+        "5) 段落长短不齐，可以一两句话一段，多用口语短句；6) 标题也照这些规矩，说清是什么事，不要金句。\n"
+        f"语气范文（只学语气和节奏，不得引用其中任何事实）：\n{STYLE_SAMPLE}\n"
+        "格式：Telegram HTML（仅 <b> <i> <a href> <blockquote>），不要【】、列表、小标题；信源用 <a href=\"事实单里的URL\">自然锚文本</a> 嵌在句子里。\n"
+        f"主材料 URL：{topic['url']}\n事实单：{json.dumps(facts, ensure_ascii=False)}\n"
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"angle":"...","title":"标题","source_url":"主材料 URL","article_html":"<b>标题</b>\\n\\n正文..."}'
+    ), temp=0.6, max_tokens=32768)
+
+
+def fact_check(client: genai.Client, facts: dict[str, Any], article_html: str, allowed_urls: set[str]) -> str | None:
+    """逐句对事实单：对不上的删或改成推断口吻；链接只留事实单里的。删得太多说明稿子靠不住，轮空。"""
+    res = call_gemini_json(client, (
+        "你是核查编辑。把下面正文里每一句事实陈述（数字、时间、人名、身份、引语、因果）对照事实单逐条检查。\n"
+        "事实单里找不到依据的：能删就删；是作者推断的，改成明确的推断口吻。冲突说法被写成确定的，改为不确指。"
+        "只做删改，不新增任何事实，不改文风，不加评语。链接只能指向事实单里的 URL。\n"
+        f"事实单：{json.dumps(facts, ensure_ascii=False)}\n正文：{article_html}\n"
+        '严格输出 JSON：{"unsupported":["被删或改的原句"],"article_html":"改后的完整正文"}'
+    ), temp=0.1, max_tokens=32768)
+    fixed = str(res.get("article_html") or "").strip()
+    bad = res.get("unsupported") or []
+    log.info("核查删改 %d 处", len(bad))
+    if not fixed or len(bad) > 6:
+        return None
+    for m in list(_HREF_RE.finditer(fixed)):
+        if m.group(2).strip() not in allowed_urls:
+            log.warning("剥离事实单外链接: %s", m.group(2))
+            fixed = fixed.replace(m.group(0), "")
+    return fixed
+
+
+def style_pass(client: genai.Client, title: str, article_html: str) -> tuple[str, str] | None:
+    """代码扫禁词和对称句式，命中就让模型只删改命中处；两轮还不过就不发。"""
+    for _ in range(2):
+        hits = style_hits(title + "\n" + article_html)
+        if not hits:
+            return title, article_html
+        log.info("文风命中: %s", hits)
+        res = call_gemini_json(client, (
+            "下面这篇稿子里有这些违规表达，逐个改掉：过渡词直接删；对偶、对比、排比句拆成平实的叙述句；比喻换成大白话。"
+            "只改命中的地方，不新增事实，不加评语，链接原样保留。\n"
+            f"违规：{json.dumps(hits, ensure_ascii=False)}\n标题：{title}\n正文：{article_html}\n"
+            '严格输出 JSON：{"title":"...","article_html":"..."}'
+        ), temp=0.2, max_tokens=32768)
+        title = str(res.get("title") or title).strip()
+        article_html = str(res.get("article_html") or article_html).strip()
+    return (title, article_html) if not style_hits(title + "\n" + article_html) else None
+
+
 def main() -> None:
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         raise RuntimeError("缺少 GEMINI_API_KEY")
@@ -408,30 +537,23 @@ def main() -> None:
             return log.info("定题未匹配有效 URL，轮空。")
         log.info("今日选题（事实 A）: %s | %s", topic["title"], choice.get("reason"))
 
-    mirror = mirror_lookup(client, topic)
-    res = call_gemini_json(client, (
-        "你是一位有鲜明脾气、站在普通人常识立场说话的锐评专栏作者。基于下面的“事实 A”（今日新闻全文）和“事实 B”（翻旧账/找反例的检索材料），先定角度，再写一篇中文锐评短文。篇幅不设上下限，看质量：材料多、值得展开就写足，材料少就写短，不注水，也不为凑字数砍掉有力的事实和引述。\n"
-        "第一步定常识切口：不要套学术或专业分析框架，站在普通人的朴素常识立场，从【公不公平 / 合不合常理 / 是不是在拿术语糊弄人 / 谁在吃哑巴亏】里只选 1 个最扎心的切口，"
-        "用一句话写明核心是非判断，填进 JSON 的 angle 字段；全篇只围绕这一句话打透。\n"
-        "常识底线：剥掉黑话与精致借口，禁止堆砌“结构性”“范式”“博弈矩阵”等学术空话，把被故意复杂化的事还原成普通人一眼能懂的道理；"
-        "不要用“背景很复杂”“当事方各有瑕疵”稀释核心是非，不苛求完美前提，直接盯住最违背常识的那一个错处或反常点说透。\n"
-        "红线：所有数字、时间、主体和引述必须 100% 出自事实 A 或事实 B，绝不编造；推演或讽刺性联想须在行文中自然点明是推演。"
-        "事实 B 若不可靠、与事实 A 无关或为空，就只基于事实 A 写，绝不强行编造对照。\n"
-        "文风：开篇直接抛冲突或反常事实，敢于直接下判断；用事实 A 与事实 B 对照，把矛头对准权力、媒体、平台或制度中的双重标准与利益算计。自然流畅的散文体，严禁【】标签、填空模板、条目清单或要点列表。\n"
-        "去 AI 味与文风纪律（最高优先级，与上文冲突时以此为准）："
-        "1) 禁绝对称修辞：严禁任何工整对偶或排比对比句（如“一边……一边……”“一个在……一个在……”“前者……后者……”“一方面……另一方面……”“再漂亮的……再动听的……”）。对比事实必须用平实的叙述句自然带出，不准攒金句。"
-        "2) 禁绝抽象比喻：严禁“手术刀”“遮羞布”“装饰画”“挡箭牌”“递台阶”“照妖镜”“回旋镖”等评论腔比喻词。评价人和事直接用大白话定性，不准绕弯子打比方。"
-        "3) 砍掉过渡脚手架：段落之间直接用事实或时间推进，严禁“然而”“与此同时”“值得注意的是”“值得关注”“引发热议”“说白了”“更讽刺的是”“总而言之”“综上所述”等连接套话。"
-        "4) 结尾禁绝升华：最后一段严禁喊口号、讲大道理或做道德拔高（如“正义不会缺席”“让好人……让恶人……”）。必须停在一个具体的事实反问、冷峻的现实落点或当事人的具体处境上，戛然而止。"
-        "5) 句长节奏破壁：打破每段三四行、句式整齐的节奏，允许出现一两句话的短段，多用口语化主谓宾短句，像一个在新闻现场抽烟的资深记者在跟朋友复盘，而不是播音员念社论。\n"
-        "格式：Telegram HTML（仅 <b> <i> <a href> <blockquote>）；把核心信源和用到的对照信源都以 <a href=\"真实URL\">自然锚文本</a> 嵌在句子里，URL 只能来自材料。\n"
-        f"事实 A：{json.dumps({'source': topic['source'], 'published': topic.get('published', '未知'), 'title': topic['title'], 'url': topic['url'], 'content': topic['full_text']}, ensure_ascii=False)}\n"
-        f"事实 B：{json.dumps(mirror, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"angle":"一句话常识是非判断","title":"标题","source_url":"事实 A 的 URL","article_html":"<b>标题</b>\\n\\n正文..."}'
-    ), temp=0.7, max_tokens=32768)
+    material = research(client, topic, mirror_lookup(client, topic))
+    facts = build_fact_sheet(client, topic, material)
+    if facts is None:
+        return log.info("事实单不足，轮空。")
+    res = write_article(client, topic, facts)
     if res.get("skip") is True:
         return log.info("精写轮空: %s", res.get("reason"))
-    log.info("常识切口: %s", res.get("angle"))
+    log.info("切口: %s", res.get("angle"))
+    allowed = {topic["url"]} | {f.get("url", "") for f in facts["facts"]}
+    checked = fact_check(client, facts, str(res.get("article_html") or ""), allowed)
+    if checked is None:
+        return log.info("核查不过，轮空。")
+    res["article_html"] = checked
+    styled = style_pass(client, str(res.get("title") or ""), checked)
+    if styled is None:
+        return log.info("文风扫描两轮仍不过，轮空。")
+    res["title"], res["article_html"] = styled
 
     title, src_url, raw_html = str(res.get("title") or "").strip(), str(res.get("source_url") or "").strip(), str(res.get("article_html") or "").strip()
     if not (title and src_url and raw_html):
