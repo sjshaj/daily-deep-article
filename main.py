@@ -353,19 +353,34 @@ def fetch_exa(session: requests.Session, query: str, api_key: str, n: int = 3) -
         return []
 
 
+def chinese_coverage(url_queries: dict[str, str]) -> dict[str, list[dict[str, str]]]:
+    """门槛①：拿每个候选的中文搜索词搜一次元宝，看中文网是否已讲透。元宝每月 2000 次，够用。"""
+    yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
+    out: dict[str, list[dict[str, str]]] = {}
+    if not yb_key:
+        return out
+    with requests.Session() as session:
+        for url, q in url_queries.items():
+            if q:
+                out[url] = [{"title": it["title"], "url": it["url"], "published": it.get("published", "未知"), "summary": it["summary"]}
+                            for it in fetch_yuanbao(session, q, yb_key)[:6]]
+    log.info("中文覆盖检查: %s", {u[-40:]: len(v) for u, v in out.items()})
+    return out
+
+
 def research(topic: dict[str, str], queries: list[Any]) -> list[dict[str, str]]:
     """立案取证：2-4 条精准搜索词，元宝（中文网页）和 Exa（海外一手材料，免费额度）各搜一遍。"""
     yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
     exa_key = os.environ.get("EXA_API_KEY", "").strip()
     out: list[dict[str, str]] = []
-    qs = [str(q).strip() for q in queries if str(q).strip()][:4]
+    qs = [str(q).strip() for q in queries if str(q).strip()][:6]
     if not ((yb_key or exa_key) and qs):
         return out
     seen = {topic["url"]}
     with requests.Session() as session:
         for q in qs:
             hits = [{"title": it["title"], "url": it["url"], "published": it.get("published", "未知"), "content": it.get("raw_passage") or it["summary"]}
-                    for it in (fetch_yuanbao(session, q, yb_key)[:4] if yb_key else [])]
+                    for it in (fetch_yuanbao(session, q, yb_key)[:5] if yb_key else [])]
             hits += fetch_exa(session, q, exa_key) if exa_key else []
             for h in hits:
                 if h["url"] and h["url"] not in seen:
@@ -473,26 +488,30 @@ def main() -> None:
         "坚决剔除：纯历史回顾/随笔、娱乐八卦、体育快讯、常规通稿、鸡汤与冷知识。发布日期未知时根据标题和摘要判断是否新鲜，拿不准就不选。\n"
         f"避开近期已写过的题目：{json.dumps(recent_titles, ensure_ascii=False)}\n"
         "领域要轮换：如果最近三篇集中在同一类题材（例如族裔与犯罪），这次优先选别的领域（司法、监管、科技、医疗、环境、学术、国际调查等），除非别的领域确实没有好题。\n"
-        "从中选出最有反差、最有信息差的 1-3 个候选。全部不合格就 skip。\n"
+        "门槛卡严，宁缺毋滥：只选同时满足三条的候选——①中文圈可能少见（不是国内已大量转载的国际大新闻）；②有真实反差（同一主体说一套做一套、官方说法与证据相反、制度承诺与结果相反）；③证据链扎实（有文件、判决、数据、当事人原话，不是单一匿名信源）。"
+        "从中选出 1-3 个候选，并为每个写一条中文搜索词（人名机构的中文译名 + 事件关键词），用来查中文网是否已有报道。全部不合格就 skip。\n"
         f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"selected_urls":["url1","url2","url3"]}（最多3个，必须原样复制url）。'
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"selected":[{"url":"原样复制的url","cn_query":"中文搜索词"}]}（最多3个）。'
     ), temp=0.2, max_tokens=16384)
     if screen.get("skip") is True:
         return log.info("初筛轮空: %s", screen.get("reason"))
 
     url_map = {c["url"]: c for c in candidates}
-    picked = list({str(u).strip(): url_map[str(u).strip()] for u in (screen.get("selected_urls") or []) if str(u).strip() in url_map}.values())[:3]
+    sel = [x for x in (screen.get("selected") or []) if isinstance(x, dict) and str(x.get("url") or "").strip() in url_map][:3]
+    picked = list({str(x["url"]).strip(): url_map[str(x["url"]).strip()] for x in sel}.values())
     if not picked:
         return log.info("初筛未匹配有效 URL，轮空。")
 
     fetch_top_texts(picked)
+    cn_cover = chinese_coverage({str(x["url"]).strip(): str(x.get("cn_query") or "").strip() for x in sel})
     choice = call_gemini_json(client, (
         f"今天是 {today_str}。下面是 {len(picked)} 个候选新闻的完整正文。先确定今日唯一选题："
-        "核心事件新鲜、有硬事实、能看出权力/媒体/平台/制度里的双重标准或反常的那一个。旧闻、回顾文、材料太薄的不选；全部不合格就 skip。\n"
-        "选定后，为把这件事查实写 2-4 条精准搜索词（重质不重量），只查最关键的缺口：当事人或机构的原话与文件、准确时间线、同一主体过去相反的说法或做法、最新进展。"
+        "必须同时满足三条：①中文圈少见——看下面每个候选的“中文网已有报道”，如果已有多篇中文报道把来龙去脉讲清楚（不只是一两条快讯转述），就不选；②有真实反差；③证据链扎实。任一条不过就不选，全部不过就 skip，宁缺毋滥。\n"
+        "选定后写 4-6 条精准搜索词：至少 2 条查背景（这件事的前因、此前的关键节点，让不了解的中文读者看得懂分量），其余查关键缺口：当事人或机构的原话与文件、准确时间线、同一主体过去相反的说法或做法、最新进展。"
         "搜索词要具体到人名机构和事件关键词，主体在海外时用英文。\n"
         f"候选：{json.dumps([{'url': c['url'], 'source': c['source'], 'published': c.get('published', '未知'), 'title': c['title'], 'content': c['full_text'][:5000]} for c in picked], ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"url":"原样复制的url","reason":"...","queries":["q1","q2"]}'
+        f"中文网已有报道（元宝搜索，按候选 url 分组）：{json.dumps(cn_cover, ensure_ascii=False)}\n"
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"url":"原样复制的url","reason":"分别说明三条门槛为何都过","queries":["q1","q2"]}'
     ), temp=0.2, max_tokens=8192)
     if choice.get("skip") is True:
         return log.info("定题轮空: %s", choice.get("reason"))
