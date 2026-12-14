@@ -286,6 +286,27 @@ def sanitize_telegram_html(raw_html: str, max_len: int = TG_LIMIT) -> str:
     return best
 
 
+def split_telegram(html_text: str, limit: int = 3900) -> list:
+    """按段落把全文切成多条 Telegram 消息；单段过长时按句号再切。每条都独立净化。"""
+    pieces = []
+    for p in _sanitize_once(html_text).split("\n\n"):
+        while len(p) > limit:
+            cut = max(p.rfind(ch, 0, limit) for ch in "。！？；.!?")
+            cut = cut + 1 if cut > limit // 2 else limit
+            pieces.append(p[:cut]); p = p[cut:]
+        if p.strip():
+            pieces.append(p)
+    chunks, cur = [], ""
+    for p in pieces:
+        if cur and len(cur) + len(p) + 2 > limit:
+            chunks.append(cur); cur = p
+        else:
+            cur = f"{cur}\n\n{p}" if cur else p
+    if cur:
+        chunks.append(cur)
+    return [_sanitize_once(c) for c in chunks]
+
+
 def send_telegram(html_text: str) -> None:
     """TELEGRAM_CHAT_ID 可填多个（逗号分隔，如私聊 id 和频道 @name），全部失败才报错。"""
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -398,10 +419,14 @@ def main() -> None:
                                      "source_url": res["source_url"], "html": sanitize_telegram_html(res["article_html"], max_len=60000)})
     except Exception as exc:
         log.warning("网站生成失败: %s", exc)
-    link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">读全文</a>' if slug else ""
+    link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">网页版</a>' if slug else ""
     tg_err = None
     try:
-        send_telegram(sanitize_telegram_html(f"<b>{html.escape(res['title'])}</b>\n\n{res['summary']}", max_len=TG_LIMIT - 200) + link)
+        body = sanitize_telegram_html(res["article_html"], max_len=60000)
+        for i, chunk in enumerate(split_telegram(f"<b>{html.escape(res['title'])}</b>\n\n{body}{link}")):
+            if i:
+                time.sleep(1.5)
+            send_telegram(chunk)
     except Exception as exc:
         tg_err = exc
         log.error("Telegram 推送失败: %s", exc)
