@@ -1,5 +1,6 @@
 """把每日成稿写成 GitHub Pages 静态站点（docs/）。"""
 import html, json, re
+from urllib.parse import quote
 from pathlib import Path
 
 DOCS = Path("docs")
@@ -26,6 +27,7 @@ CSS = """:root{--bg:#f6f3ec;--text:#18181b;--muted:#6b6860;--accent:#b8741e;--bo
 article{line-height:1.8;font-size:17px}article p{margin:0 0 1.25em}
 article a,.src a{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;word-break:break-all}
 blockquote{margin:1.4em 0;padding-left:1em;border-left:2px solid var(--accent);color:var(--muted)}
+.tags{margin:28px 0 0;display:flex;flex-wrap:wrap;gap:8px}.tag{font-size:13px;color:var(--accent);text-decoration:none;border:1px solid var(--border);border-radius:999px;padding:2px 10px}.tag:hover{background:var(--hover)}
 .src{margin-top:36px;padding-top:16px;border-top:1px solid var(--border);font-size:13px;color:var(--muted)}"""
 
 
@@ -37,12 +39,31 @@ def _page(title: str, inner: str, path: str = "", desc: str = DESC) -> str:
             f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><main class="c">{inner}</main></body></html>\n')
 
 
+_TAGLINE = re.compile(r"(?:#[\w\u4e00-\u9fff]+\s*)+")
+
+
+def _tags(p: dict) -> list:
+    tags = p.get("tags") or re.findall(r"#[\w\u4e00-\u9fff]+", next((x for x in reversed(re.split(r"\n{2,}", p.get("html", ""))) if _TAGLINE.fullmatch(x.strip())), ""))
+    return [t for t in dict.fromkeys(tags) if t.startswith("#") and len(t) > 1]
+
+
+def _tag_file(t: str) -> str:
+    return re.sub(r"[^\w\u4e00-\u9fff]", "", t.lstrip("#"))
+
+
+def _chips(tags: list, prefix: str) -> str:
+    if not tags:
+        return ""
+    return '<div class="tags">' + "".join(f'<a class="tag mono" href="{prefix}t/{quote(_tag_file(t))}.html">{html.escape(t)}</a>' for t in tags) + "</div>"
+
+
 def _body(tg_html: str) -> str:
     # tg_html 已由 sanitize_telegram_html 净化（仅 b/i/blockquote/a）；外链加 rel，段落化
     s = re.sub(r'<a href="', '<a rel="noopener nofollow" target="_blank" href="', tg_html)
     paras = [p for p in re.split(r"\n{2,}", s) if p.strip()]
     if paras and re.fullmatch(r"<b>[^<]*</b>", paras[0].strip()):
         paras = paras[1:]  # 标题已单独显示
+    paras = [p for p in paras if not _TAGLINE.fullmatch(p.strip())]  # 标签单独渲染
     return "\n".join(f"<p>{p.replace(chr(10), '<br>')}</p>" for p in paras)
 
 
@@ -81,13 +102,26 @@ def rebuild() -> None:
         src_html = f'<p class="src">信源：<a rel="noopener nofollow" target="_blank" href="{html.escape(src)}">{html.escape(src)}</a></p>' if src.startswith("http") else ""
         inner = (f'<a class="back mono" href="../">← 返回{SITE}</a>'
                  f'<header class="ah"><span class="dt mono">{html.escape(p["date"])}</span><h1 class="serif">{html.escape(p["title"])}</h1></header>'
-                 f'<article>{_body(p["html"])}</article>{src_html}')
+                 f'<article>{_body(p["html"])}</article>{_chips(_tags(p), "../")}{src_html}')
         (DOCS / "p" / f"{p.get('slug', p['date'])}.html").write_text(_page(f"{p['title']} · {SITE}", inner, f"p/{p.get('slug', p['date'])}.html", _desc(p)), "utf-8")
     items = "".join(f'<li class="ii"><a class="lk" href="p/{html.escape(p.get("slug", p["date"]))}.html"><span class="dt mono">{html.escape(p["date"])}</span><span class="it serif">{html.escape(p["title"])}</span></a></li>' for p in posts)
     lst = f'<ul class="il">{items}</ul>' if posts else '<p class="empty">还没有文章。</p>'
+    # 标签页：每个 #标签 一页，列出带这个标签的文章
+    tdir = DOCS / "t"
+    tdir.mkdir(parents=True, exist_ok=True)
+    for f in tdir.glob("*.html"):
+        f.unlink()
+    by_tag = {}
+    for p in posts:
+        for t in _tags(p):
+            by_tag.setdefault(t, []).append(p)
+    for t, ps in by_tag.items():
+        li = "".join(f'<li class="ii"><a class="lk" href="../p/{html.escape(x.get("slug", x["date"]))}.html"><span class="dt mono">{html.escape(x["date"])}</span><span class="it serif">{html.escape(x["title"])}</span></a></li>' for x in ps)
+        inner = (f'<a class="back mono" href="../">← 返回{SITE}</a><header class="ah"><span class="dt mono">{len(ps)} 篇</span><h1 class="serif">{html.escape(t)}</h1></header><ul class="il">{li}</ul>')
+        (tdir / f"{_tag_file(t)}.html").write_text(_page(f"{t} · {SITE}", inner, f"t/{quote(_tag_file(t))}.html", f"{SITE}里标记为 {t} 的文章"), "utf-8")
     head = f'<header class="mh"><div class="eb mono">BLINDSPOT DISPATCH</div><h1 class="serif">{SITE}</h1><p class="tl">{DESC}</p></header>'
     (DOCS / "index.html").write_text(_page(SITE, head + lst), "utf-8")
-    urls = [(BASE, posts[0]["date"] if posts else None)] + [(f"{BASE}p/{p.get('slug', p['date'])}.html", p["date"]) for p in posts]
+    urls = [(BASE, posts[0]["date"] if posts else None)] + [(f"{BASE}p/{p.get('slug', p['date'])}.html", p["date"]) for p in posts] + [(f"{BASE}t/{quote(_tag_file(t))}.html", ps[0]["date"]) for t, ps in by_tag.items()]
     sm = "".join(f"<url><loc>{u}</loc>" + (f"<lastmod>{d}</lastmod>" if d else "") + "</url>" for u, d in urls)
     (DOCS / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{sm}</urlset>\n', "utf-8")
     (DOCS / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {BASE}sitemap.xml\n", "utf-8")

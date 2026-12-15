@@ -420,7 +420,7 @@ def main() -> None:
         import site_builder
         now = datetime.now(LOCAL_TZ)
         slug = site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": title,
-                                     "source_url": cand["url"], "html": final_html})
+                                     "source_url": cand["url"], "html": final_html, "tags": tags})
         link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">网页版</a>'
     except Exception as exc:
         log.warning("网站生成失败: %s", exc)
