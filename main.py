@@ -1,13 +1,10 @@
 import html, json, logging, os, random, re, time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import feedparser, requests, trafilatura
-import urllib3.util.connection as _u3conn
-_u3conn.HAS_IPV6 = False  # Actions runner 偶发 IPv6 不通
-import site_builder
 from google import genai
 from google.genai import types
 
@@ -15,48 +12,43 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 log = logging.getLogger(__name__)
 
 PRIMARY_MODEL, FALLBACK_MODEL = "gemini-4-hydrogen", "gemini-3.8-flash"
-HISTORY_FILE, MAX_HISTORY, RECENT_DEDUP, TG_LIMIT = Path("history.json"), 100, 30, 4096
+HISTORY_FILE, TECH_TREE_FILE = Path("history.json"), Path("tech_tree.json")
+MAX_HISTORY, RECENT_DEDUP, TG_LIMIT = 100, 30, 4096
+COLLECT_DEADLINE, ENRICH_DEADLINE, MAX_HTML_BYTES = 10.0, 10.0, 512 * 1024
 HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0 Safari/537.36"}
-BOT_HEADERS = {"User-Agent": "daily-deep-article/1.0 (RSS reader; +https://guji.dpdns.org/)"}
 YUANBAO_URL = "https://api.wsa.cloud.tencent.com/SearchPro"
-COLLECT_DEADLINE_SEC, FETCH_DEADLINE_SEC, MAX_HTML_BYTES = 8.0, 8.0, 512 * 1024
+LOCAL_TZ = timezone(timedelta(hours=int(os.environ.get("TZ_OFFSET_HOURS", "8"))))
 
-RSS_FEEDS = [
-    # 一手文书与监管
-    ("SEC Press Releases", "https://www.sec.gov/news/pressreleases.rss"),
-    ("FTC Press Releases", "https://www.ftc.gov/feeds/press-release.xml"),
-    ("DOJ Press Releases", "https://www.justice.gov/news/rss?type=press_release&m=1"),
-    ("GAO Reports", "https://www.gao.gov/rss/reports.xml"),
-    ("SCOTUSblog", "https://www.scotusblog.com/feed/"),
-    ("Courthouse News", "https://www.courthousenews.com/feed/"),
-    # 调查与深度
-    ("ProPublica", "https://www.propublica.org/feeds/propublica/main"),
-    ("The Marshall Project", "https://www.themarshallproject.org/rss/recent.rss"),
-    ("OCCRP", "https://www.occrp.org/en/feed"),
-    ("Bellingcat", "https://www.bellingcat.com/feed/"),
-    # 科技、医疗、环境、学术
-    ("Rest of World", "https://restofworld.org/feed/"),
-    ("404 Media", "https://www.404media.co/rss/"),
-    ("KFF Health News", "https://kffhealthnews.org/feed/"),
-    ("Grist", "https://grist.org/feed/"),
-    ("Retraction Watch", "https://retractionwatch.com/feed/"),
-    # 社会与族群
-    ("NPR Code Switch", "https://feeds.npr.org/510312/podcast.xml"),
+HIGH_SIGNAL_FEEDS = [
+    ("HF Daily Papers", "https://raw.githubusercontent.com/huangboming/huggingface-daily-paper-feed/refs/heads/main/feed.xml"),
+    ("Google DeepMind", "https://deepmind.google/blog/rss.xml"),
+    ("OpenAI News", "https://openai.com/news/rss.xml"),
+    ("HuggingFace Blog", "https://huggingface.co/blog/feed.xml"),
+    ("Ahead of AI", "https://magazine.sebastianraschka.com/feed"),
+    ("IEEE Robotics", "https://spectrum.ieee.org/rss/robotics/fulltext"),
+    ("MIT Tech Review AI", "https://www.technologyreview.com/topic/artificial-intelligence/feed/"),
 ]
-RSS_MAX_AGE_DAYS = 30  # 能解析出发布时间且超过 30 天的条目直接丢弃
-CN_TZ = timezone(timedelta(hours=8))
 
+CHINESE_FEEDS = [
+    ("量子位", "https://www.qbitai.com/feed", False),
+    ("36氪", "https://www.36kr.com/feed", True),
+    ("机器之心", "https://wechat2rss.bestblogs.dev/feed/8d97af31b0de9e48da74558af128a4673d78c9a3.xml", False),
+]
+NOISE_KEYWORDS = ("融资快讯", "限时优惠", "早报", "大会致辞", "招聘启事", "抽奖")
+TOPIC_RE = re.compile(r"(?:(?<![a-z])(?:ai|openai|llm|jepa|vla)(?![a-z])|大模型|机器人|具身|算力|芯片|传感器|灵巧手|世界模型|开源|推理|多模态)", re.I)
 
-def realtime_query() -> str:
-    now = datetime.now(CN_TZ)
-    return f"{now.year}年{now.month}月 财报 OR 判决 OR 监管通报 OR 调查"
-
+CHINA_RADAR_TEMPLATES = [
+    "{ym} 宇树 OR 智元 OR 银河通用 OR 优必选 机器人 开源 OR 量产 OR 实测",
+    "{ym} 灵巧手 视触觉传感器 谐波减速器 交付 成本",
+    "{ym} DeepSeek OR 通义千问 OR 开源大模型 架构 推理 论文",
+    "{ym} 世界模型 OR 具身智能 真机训练 数据集 开源",
+]
 
 _TAG_RE = re.compile(r"<(/?)(b|i|blockquote|a)(\s+[^>]*)?>", re.I)
 _HREF_RE = re.compile(r"""href\s*=\s*(['"])(https?://[^'"]+)\1""", re.I)
 
 
-def clean_text(raw: str, max_len: int = 450) -> str:
+def clean_text(raw: str, max_len: int = 360) -> str:
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(raw or ""))).strip()
     return text[:max_len].rstrip() + "..." if len(text) > max_len else text
 
@@ -66,51 +58,65 @@ def _bigrams(s: str) -> set[str]:
     return {norm[i:i + 2] for i in range(len(norm) - 1)} if len(norm) >= 2 else ({norm} if norm else set())
 
 
-def is_similar_title(title: str, recent_bigrams: list[set[str]], threshold: float = 0.45) -> bool:
+def is_similar_title(title: str, recent_bg: list[set[str]], threshold: float = 0.45) -> bool:
     bg = _bigrams(title)
-    if not bg:
-        return False
-    return any(len(bg & rb) / len(bg | rb) >= threshold for rb in recent_bigrams if rb)
+    return bool(bg) and any(len(bg & rb) / len(bg | rb) >= threshold for rb in recent_bg if rb)
 
 
-def load_history(path: Path = HISTORY_FILE) -> list[dict[str, str]]:
+def load_json(path: Path, default: Any) -> Any:
     if not path.exists():
-        return []
+        return default
     try:
-        data = json.loads(path.read_text("utf-8"))
-        return [x for x in data if isinstance(x, dict) and x.get("url")] if isinstance(data, list) else []
+        return json.loads(path.read_text("utf-8"))
     except Exception as exc:
-        log.warning("history.json 读取失败，按空处理: %s", exc)
-        return []
+        log.warning("%s 读取失败，使用默认值: %s", path, exc)
+        return default
 
 
-def _entry_date(e: Any) -> datetime | None:
-    for k in ("published_parsed", "updated_parsed"):
-        t = e.get(k)
-        if t:
-            try:
-                return datetime(*t[:6], tzinfo=timezone.utc)
-            except Exception:
-                pass
-    return None
+def normalize_tag(raw_tag: str) -> str:
+    t = raw_tag.strip().lstrip("#").replace("-", "_").replace(" ", "_")
+    t = re.sub(r"[^\w\u4e00-\u9fff]", "", t)
+    return f"#{t}" if t else ""
 
 
-def fetch_rss(session: requests.Session, name: str, url: str, limit: int = 8) -> list[dict[str, str]]:
+def resolve_pillar_key(raw_key: str, pillars: dict[str, Any], fallback: str = "") -> str:
+    k = raw_key.strip()
+    if k in pillars:
+        return k
+    for pk, pv in pillars.items():
+        if pv.get("name") == k:
+            return pk
+    return fallback if fallback in pillars else ""
+
+
+def _entry_date(entry: Any) -> str:
+    tm = entry.get("published_parsed") or entry.get("updated_parsed")
+    if tm:
+        return f"{tm.tm_year:04d}-{tm.tm_mon:02d}-{tm.tm_mday:02d}"
+    return str(entry.get("published") or entry.get("updated") or "")[:10]
+
+
+def fetch_rss(session: requests.Session, name: str, url: str, filter_noise: bool = False, require_topic: bool = False, limit: int = 5) -> list[dict[str, str]]:
     try:
-        r = session.get(url, headers=BOT_HEADERS, timeout=(3.0, 6.0))
+        r = session.get(url, headers=HEADERS, timeout=(3.0, 6.0))
         r.raise_for_status()
         out = []
         for e in (getattr(feedparser.parse(r.content), "entries", []) or []):
             link, title = (e.get("link") or "").strip(), clean_text(e.get("title") or "", 200)
-            raw_sum = e.get("summary") or e.get("description") or ""
-            dt = _entry_date(e)
-            if dt and datetime.now(timezone.utc) - dt > timedelta(days=RSS_MAX_AGE_DAYS):
+            if not link or not title or (filter_noise and any(k in title for k in NOISE_KEYWORDS)):
                 continue
-            if link and title:
-                out.append({"source": name, "title": title, "url": link, "published": dt.astimezone(CN_TZ).strftime("%Y-%m-%d") if dt else "未知",
-                            "summary": clean_text(raw_sum, 320) or title, "raw_passage": clean_text(raw_sum, 2500)})
+            raw_sum = e.get("summary") or e.get("description") or ""
+            summary = clean_text(raw_sum, 320) or title
+            if require_topic and not TOPIC_RE.search(f"{title} {summary}"):
+                continue
+            out.append({
+                "source": name, "title": title, "url": link, "published": _entry_date(e),
+                "summary": summary, "raw_passage": clean_text(raw_sum, 2500),
+            })
             if len(out) >= limit:
                 break
+        if not out:
+            log.warning("RSS [%s] 返回 0 条有效候选（源可能失效或全被过滤）", name)
         return out
     except Exception as exc:
         log.warning("RSS [%s] 跳过: %s", name, exc)
@@ -124,23 +130,18 @@ def _extract_yuanbao_items(payload: Any) -> list[dict[str, Any]]:
     for box in boxes:
         for k in ("Pages", "pages", "Results", "results", "items", "Items", "list"):
             if isinstance(box.get(k), list):
-                items = []
-                for x in box[k]:
-                    if isinstance(x, str):  # 官方 SearchPro 的 Pages 元素是 JSON 字符串
-                        try:
-                            x = json.loads(x)
-                        except Exception:
-                            continue
-                    if isinstance(x, dict):
-                        items.append(x)
-                return items
+                return [x for x in box[k] if isinstance(x, dict)]
     return []
 
 
 def fetch_yuanbao(session: requests.Session, query: str, api_key: str) -> list[dict[str, str]]:
+    if not api_key:
+        return []
     try:
-        r = session.post(YUANBAO_URL, json={"Query": query}, timeout=(3.0, 7.0),
-                         headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {api_key}"})
+        r = session.post(
+            YUANBAO_URL, json={"Query": query}, timeout=(3.0, 7.0),
+            headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {api_key}"},
+        )
         r.raise_for_status()
         out = []
         for it in _extract_yuanbao_items(r.json()):
@@ -148,28 +149,32 @@ def fetch_yuanbao(session: requests.Session, query: str, api_key: str) -> list[d
             title = clean_text(str(it.get("Title") or it.get("title") or ""), 200)
             raw_p = str(it.get("Passage") or it.get("passage") or it.get("Summary") or it.get("summary") or it.get("Content") or it.get("content") or it.get("Snippet") or it.get("snippet") or "")
             if url and title:
-                pub = str(it.get("Date") or it.get("date") or it.get("Time") or it.get("time") or it.get("PublishTime") or "")[:10] or "未知"
-                out.append({"source": f"元宝({query[:8]}..)", "title": title, "url": url, "published": pub,
-                            "summary": clean_text(raw_p, 320) or title, "raw_passage": clean_text(raw_p, 2500)})
+                out.append({
+                    "source": f"元宝({query[:10]}..)", "title": title, "url": url, "published": "近期",
+                    "summary": clean_text(raw_p, 320) or title, "raw_passage": clean_text(raw_p, 2500),
+                })
         return out
     except Exception as exc:
         log.warning("元宝 [%s] 跳过: %s", query, exc)
         return []
 
 
-def collect_candidates(seen_urls: set[str], recent_titles: list[str] | None = None, deadline: float = COLLECT_DEADLINE_SEC) -> list[dict[str, str]]:
+def collect_candidates(seen_urls: set[str], recent_titles: list[str], deadline: float = COLLECT_DEADLINE) -> list[dict[str, str]]:
     yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
-    queries = [realtime_query()] if yb_key else []
-    recent_bg = [_bigrams(t) for t in (recent_titles or [])]
+    ym = datetime.now(LOCAL_TZ).strftime("%Y年%m月")
+    yb_queries = [t.format(ym=ym) for t in random.sample(CHINA_RADAR_TEMPLATES, k=2)] if yb_key else []
+    recent_bg = [_bigrams(t) for t in recent_titles]
 
-    pool = ThreadPoolExecutor(max_workers=len(RSS_FEEDS) + max(len(queries), 1))
+    pool = ThreadPoolExecutor(max_workers=len(HIGH_SIGNAL_FEEDS) + len(CHINESE_FEEDS) + max(len(yb_queries), 1))
     with requests.Session() as session:
-        futs = [pool.submit(fetch_rss, session, n, u) for n, u in RSS_FEEDS] + [pool.submit(fetch_yuanbao, session, q, yb_key) for q in queries]
+        futs = (
+            [pool.submit(fetch_rss, session, n, u, False, False) for n, u in HIGH_SIGNAL_FEEDS]
+            + [pool.submit(fetch_rss, session, n, u, True, req_topic) for n, u, req_topic in CHINESE_FEEDS]
+            + [pool.submit(fetch_yuanbao, session, q, yb_key) for q in yb_queries]
+        )
         done, not_done = wait(futs, timeout=deadline)
-        if not_done:
-            log.warning("%d 个采集源超时 (%.1fs)，已快速截断放行。", len(not_done), deadline)
-            for f in not_done:
-                f.cancel()
+        for f in not_done:
+            f.cancel()
         pool.shutdown(wait=False)
 
     deduped, local_seen = [], set(seen_urls)
@@ -179,37 +184,39 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str] | None = No
                 if item["url"] not in local_seen and not is_similar_title(item["title"], recent_bg):
                     local_seen.add(item["url"])
                     deduped.append(item)
-    from collections import Counter
-    log.info("候选来源分布: %s", dict(Counter(i["source"] for i in deduped)))
     return deduped
 
 
-def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_tokens: int = 16384, models: tuple[str, ...] | None = None) -> dict[str, Any]:
+def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_tokens: int = 16384) -> dict[str, Any]:
     last_err: Exception | None = None
-    for model in (models or (PRIMARY_MODEL, FALLBACK_MODEL, FALLBACK_MODEL)):
-        if last_err is not None and "503" in str(last_err):
-            time.sleep(30)
-        try:
-            log.info("调用 Gemini: %s", model)
-            resp = client.models.generate_content(
-                model=model, contents=prompt,
-                config=types.GenerateContentConfig(response_mime_type="application/json", temperature=temp, max_output_tokens=max_tokens),
-            )
-            txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (resp.text or "").strip()))
-            data = json.loads(txt)
-            if not isinstance(data, dict):
-                raise ValueError(f"非 JSON 对象: {type(data)}")
-            return data
-        except Exception as exc:
-            log.warning("模型 %s 失败: %s", model, exc)
-            last_err = exc
+    for model in (PRIMARY_MODEL, FALLBACK_MODEL):
+        for attempt in range(2):
+            try:
+                log.info("调用 Gemini: %s (attempt %d)", model, attempt + 1)
+                resp = client.models.generate_content(
+                    model=model, contents=prompt,
+                    config=types.GenerateContentConfig(response_mime_type="application/json", temperature=temp, max_output_tokens=max_tokens),
+                )
+                txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (resp.text or "").strip()))
+                if not txt:
+                    raise ValueError("模型返回空文本（思考额度耗尽或内容为空）")
+                data = json.loads(txt)
+                if not isinstance(data, dict):
+                    raise ValueError(f"非 JSON 对象: {type(data)}")
+                return data
+            except Exception as exc:
+                log.warning("模型 %s 第 %d 次失败: %s", model, attempt + 1, exc)
+                last_err = exc
+                time.sleep(2.0)
     raise RuntimeError(f"主备模型均失败: {last_err}")
 
 
 def fetch_full_text(session: requests.Session, cand: dict[str, str]) -> str:
     fb = cand.get("raw_passage") or cand.get("summary") or ""
+    if len(fb) >= 800:
+        return fb[:6000]
     try:
-        with session.get(cand["url"], headers=BOT_HEADERS, timeout=(3.0, 6.0), stream=True) as r:
+        with session.get(cand["url"], headers=HEADERS, timeout=(3.0, 7.0), stream=True) as r:
             r.raise_for_status()
             chunks, total = [], 0
             for chunk in r.iter_content(chunk_size=16384):
@@ -217,29 +224,38 @@ def fetch_full_text(session: requests.Session, cand: dict[str, str]) -> str:
                 total += len(chunk)
                 if total >= MAX_HTML_BYTES:
                     break
-            raw_html = b"".join(chunks)  # 交给 trafilatura 自行识别编码，避免中文页按 ISO-8859-1 解成乱码
+            raw_html = b"".join(chunks).decode(r.encoding or "utf-8", errors="replace")
         ext = trafilatura.extract(raw_html, include_comments=False, include_tables=True, no_fallback=False)
         if ext and len(ext.strip()) > len(fb):
-            return re.sub(r"\s+", " ", ext).strip()[:10000]
+            return re.sub(r"\s+", " ", ext).strip()[:6000]
     except Exception as exc:
         log.warning("trafilatura 退回摘要 (%s): %s", cand["url"], exc)
-    return fb[:10000]
+    return fb[:6000]
 
 
-def fetch_top_texts(picked: list[dict[str, str]], deadline: float = 15.0) -> None:
-    pool = ThreadPoolExecutor(max_workers=max(len(picked), 1))
+def enrich_selected(cand: dict[str, str], verify_queries: list[str], deadline: float = ENRICH_DEADLINE) -> tuple[str, list[dict[str, str]]]:
+    yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
+    queries = [q.strip() for q in verify_queries if isinstance(q, str) and q.strip()][:2]
+    pool = ThreadPoolExecutor(max_workers=1 + len(queries))
     with requests.Session() as session:
-        fut_map = {pool.submit(fetch_full_text, session, c): c for c in picked}
-        done, not_done = wait(fut_map.keys(), timeout=deadline)
+        ft_fut = pool.submit(fetch_full_text, session, cand)
+        yb_futs = [pool.submit(fetch_yuanbao, session, q, yb_key) for q in queries]
+        done, not_done = wait([ft_fut] + yb_futs, timeout=deadline)
         for f in not_done:
             f.cancel()
         pool.shutdown(wait=False)
-    for f, c in fut_map.items():
-        c["full_text"] = f.result() if f in done and not f.cancelled() else (c.get("raw_passage") or c.get("summary") or "")[:10000]
+
+    full_text = ft_fut.result() if ft_fut in done and not ft_fut.cancelled() else (cand.get("raw_passage") or cand.get("summary") or "")[:6000]
+    extra: list[dict[str, str]] = []
+    for f in yb_futs:
+        if f in done and not f.cancelled():
+            extra.extend(f.result()[:3])
+    return full_text, extra
 
 
-def _sanitize_once(raw_html: str) -> str:
+def _sanitize_once(raw_html: str, allowed_urls: set[str] | None = None) -> str:
     text = re.sub(r"<\s*p\s*>", "", re.sub(r"<\s*/\s*p\s*>", "\n\n", re.sub(r"<\s*br\s*/?\s*>", "\n", raw_html.replace("\r\n", "\n").replace("\r", "\n"), flags=re.I), flags=re.I), flags=re.I)
+    norm_allowed = {u.strip().rstrip("/") for u in allowed_urls} if allowed_urls is not None else None
     out, stack, pos = [], [], 0
     for m in _TAG_RE.finditer(text):
         if m.start() > pos:
@@ -249,8 +265,10 @@ def _sanitize_once(raw_html: str) -> str:
             if tag == "a":
                 hm = _HREF_RE.search(attrs)
                 if hm and "a" not in stack:
-                    out.append(f'<a href="{html.escape(hm.group(2).strip(), quote=True)}">')
-                    stack.append("a")
+                    raw_url = html.unescape(hm.group(2).strip())
+                    if norm_allowed is None or raw_url.rstrip("/") in norm_allowed:
+                        out.append(f'<a href="{html.escape(raw_url, quote=True)}">')
+                        stack.append("a")
             else:
                 out.append(f"<{tag}>")
                 stack.append(tag)
@@ -268,8 +286,8 @@ def _sanitize_once(raw_html: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()
 
 
-def sanitize_telegram_html(raw_html: str, max_len: int = TG_LIMIT) -> str:
-    orig = _sanitize_once(raw_html)
+def sanitize_telegram_html(raw_html: str, max_len: int = TG_LIMIT, allowed_urls: set[str] | None = None) -> str:
+    orig = _sanitize_once(raw_html, allowed_urls)
     if len(orig) <= max_len:
         return orig
     if max_len <= 3:
@@ -278,7 +296,7 @@ def sanitize_telegram_html(raw_html: str, max_len: int = TG_LIMIT) -> str:
     while lo <= hi:
         mid = (lo + hi) // 2
         prefix = re.sub(r"&[a-zA-Z0-9#]*$", "", re.sub(r"<[^>]*$", "", orig[:mid]))
-        cand = _sanitize_once(prefix) + "..."
+        cand = _sanitize_once(prefix, allowed_urls) + "..."
         if len(cand) <= max_len:
             best, lo = cand, mid + 1
         else:
@@ -286,154 +304,136 @@ def sanitize_telegram_html(raw_html: str, max_len: int = TG_LIMIT) -> str:
     return best
 
 
-def split_telegram(html_text: str, limit: int = 3900) -> list:
-    """按段落把全文切成多条 Telegram 消息；单段过长时按句号再切。每条都独立净化。"""
-    pieces = []
-    for p in _sanitize_once(html_text).split("\n\n"):
-        while len(p) > limit:
-            cut = max(p.rfind(ch, 0, limit) for ch in "。！？；.!?")
-            cut = cut + 1 if cut > limit // 2 else limit
-            pieces.append(p[:cut]); p = p[cut:]
-        if p.strip():
-            pieces.append(p)
-    chunks, cur = [], ""
-    for p in pieces:
-        if cur and len(cur) + len(p) + 2 > limit:
-            chunks.append(cur); cur = p
-        else:
-            cur = f"{cur}\n\n{p}" if cur else p
-    if cur:
-        chunks.append(cur)
-    return [_sanitize_once(c) for c in chunks]
-
-
 def send_telegram(html_text: str) -> None:
-    """TELEGRAM_CHAT_ID 可填多个（逗号分隔，如私聊 id 和频道 @name），全部失败才报错。"""
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    chats = list(dict.fromkeys(c.strip() for c in os.environ.get("TELEGRAM_CHAT_ID", "").split(",") if c.strip()))
-    if not token or not chats:
+    chat_ids = [c.strip() for c in os.environ.get("TELEGRAM_CHAT_ID", "").split(",") if c.strip()]
+    if not token or not chat_ids:
         raise RuntimeError("缺少 TELEGRAM_BOT_TOKEN 或 TELEGRAM_CHAT_ID")
-    errors = []
-    for chat_id in chats:
-        err = ""
-        for attempt in range(4):
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+
+    success_count, errors = 0, []
+    for chat_id in chat_ids:
+        payload = {"chat_id": chat_id, "text": html_text, "parse_mode": "HTML", "disable_web_page_preview": False}
+        last_err: Exception | None = None
+        for attempt in range(3):
             try:
-                r = requests.post(
-                    f"https://api.telegram.org/bot{token}/sendMessage",
-                    json={"chat_id": chat_id, "text": html_text, "parse_mode": "HTML", "link_preview_options": {"is_disabled": False}},
-                    timeout=(10.0, 30.0),
-                )
+                r = requests.post(url, json=payload, timeout=(3.0, 10.0))
                 if r.status_code == 200 and r.json().get("ok"):
-                    err = ""
+                    last_err = None
                     break
-                err = f"{r.status_code} {r.text[:200]}"
-                if r.status_code < 500 and r.status_code != 429:
-                    break
-            except requests.RequestException as exc:
-                err = f"网络错误: {exc}"[:300]
-            time.sleep(10 * (attempt + 1))
-        if err:
-            errors.append(f"{chat_id[-4:]}: {err}")
-    if len(errors) == len(chats):
-        raise RuntimeError(f"Telegram API 全部失败: {errors}")
-    for e in errors:
-        log.warning("Telegram 部分失败: %s", e)
-
-
-STYLE_SAMPLE = (
-    "梁杰财42岁，广东人，在纽约当厨师。那天晚上，他刚上完11个小时的班，坐D线地铁回家。\n\n"
-    "三个未成年人在车厢里找上他。他跑下车，被追上，打倒在布鲁克林的站台上。视频里，那个12岁的男孩跳起来朝他头上踩。\n\n"
-    "12月4日，他死在医院。\n\n"
-    "那个男孩差几天满13岁。按纽约的法律，他最多在少年机构关18个月，法官可以再延长。家属想改这条法。家属律师的原话是：“夺走一个人的命，18个月不够。”\n\n"
-    "就这么一个要求。"
-)
-BANNED_WORDS = ["然而", "与此同时", "值得注意的是", "值得关注", "引发热议", "说白了", "更讽刺的是", "讽刺的是", "总而言之", "综上所述",
-                "手术刀", "遮羞布", "装饰画", "挡箭牌", "递台阶", "照妖镜", "回旋镖", "不禁让人", "耐人寻味", "细思极恐", "不言而喻",
-                "前者", "后者", "一方面", "另一方面", "【", "】"]
-SYMMETRY_RES = [re.compile(p) for p in (r"一边[^。！？\n]{1,20}一边", r"一个在[^。！？\n]{1,20}一个在", r"再[^。！？\n]{1,8}的[^。！？\n]{0,20}再[^。！？\n]{1,8}的",
-                                         r"不是[^。！？\n]{1,15}，而是")]
-
-
-def style_hits(text: str) -> list[str]:
-    plain = re.sub(r"<[^>]+>", "", text)
-    hits = [w for w in BANNED_WORDS if w in plain]
-    for rx in SYMMETRY_RES:
-        hits += [m.group(0) for m in rx.finditer(plain)]
-    return hits
-
-
-def fetch_exa(session: requests.Session, query: str, api_key: str, n: int = 5) -> list[dict[str, str]]:
-    try:
-        r = session.post("https://api.exa.ai/search", timeout=(3.0, 12.0), headers={"x-api-key": api_key, "Content-Type": "application/json"},
-                         json={"query": query, "numResults": n, "contents": {"text": {"maxCharacters": 2000}}})
-        r.raise_for_status()
-        return [{"title": clean_text(str(x.get("title") or ""), 200), "url": str(x.get("url") or ""), "published": str(x.get("publishedDate") or "未知")[:10],
-                 "content": clean_text(str(x.get("text") or ""), 2000)} for x in r.json().get("results", []) if x.get("url")]
-    except Exception as exc:
-        log.warning("Exa [%s] 跳过: %s", query, exc)
-        return []
-
-
-def chinese_coverage(url_queries: dict[str, str]) -> dict[str, list[dict[str, str]]]:
-    """门槛①：拿每个候选的中文搜索词搜一次元宝，看中文网是否已讲透。元宝每月 2000 次，够用。"""
-    yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
-    out: dict[str, list[dict[str, str]]] = {}
-    if not yb_key:
-        return out
-    with requests.Session() as session:
-        for url, q in url_queries.items():
-            if q:
-                out[url] = [{"title": it["title"], "url": it["url"], "published": it.get("published", "未知"), "summary": it["summary"]}
-                            for it in fetch_yuanbao(session, q, yb_key)[:6]]
-    log.info("中文覆盖检查: %s", {u[-40:]: len(v) for u, v in out.items()})
-    return out
+                if r.status_code == 429:
+                    try:
+                        retry_after = int(r.json().get("parameters", {}).get("retry_after", 3))
+                    except Exception:
+                        retry_after = 3
+                    last_err = RuntimeError(f"Telegram API 429: {r.text}")
+                    time.sleep(min(retry_after + 1, 15))
+                    continue
+                last_err = RuntimeError(f"Telegram API {r.status_code}: {r.text}")
+            except Exception as exc:
+                last_err = exc
+            time.sleep(2.0 * (attempt + 1))
+        if last_err:
+            errors.append(f"{chat_id}: {last_err}")
+            log.warning("Telegram 发送失败 (%s)，继续下一个目标: %s", chat_id, last_err)
+        else:
+            success_count += 1
+    if success_count == 0:
+        raise RuntimeError(f"Telegram 全部发送失败: {errors}")
+    if errors:
+        log.warning("Telegram 部分成功 %d/%d", success_count, len(chat_ids))
 
 
 def main() -> None:
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         raise RuntimeError("缺少 GEMINI_API_KEY")
-    history = load_history()
-    today_cn = datetime.now(CN_TZ).strftime("%Y-%m-%d")
-    force = os.environ.get("FORCE_RUN", "").strip().lower() == "true"
-    if not force and any(x.get("date") == today_cn for x in history):
-        return log.info("今天(%s)已发过，跳过。", today_cn)
+
+    today = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")
+    history = [x for x in load_json(HISTORY_FILE, []) if isinstance(x, dict) and x.get("url")]
+    force_run = os.environ.get("FORCE_RUN", "").strip().lower() in ("1", "true", "yes")
+    if not force_run and any(x.get("date") == today for x in history):
+        return log.info("今日 (%s) 已推送过，自动跳过（避免重复发送）。", today)
+
+    tech_tree = load_json(TECH_TREE_FILE, {"pillars": {}, "learned_concepts": [], "known_tags": []})
     recent_titles = [x.get("title", "") for x in history[-RECENT_DEDUP:] if x.get("title")]
+
     candidates = collect_candidates({x["url"].strip() for x in history if x.get("url")}, recent_titles)
     if not candidates:
         return log.info("无新增候选，静默结束。")
 
     client = genai.Client()
-    today_str = datetime.now(CN_TZ).strftime("%Y-%m-%d")
-    import pipeline
-    res = pipeline.run(client, history, candidates, today_str)
-    if res is None:
-        return log.info("本次轮空。")
-    if os.environ.get("DRY_RUN", "").lower() == "true":
-        log.info("试跑不发布。成稿如下：\nTITLE: %s\nSUMMARY: %s\nARTICLE:\n%s", res["title"], res["summary"], res["article_html"])
-        return
-    now = datetime.now(CN_TZ)
-    today = now.strftime("%Y-%m-%d")
-    slug = None
-    try:  # 先发网站，Telegram 要带全文链接
-        slug = site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": res["title"],
-                                     "source_url": res["source_url"], "html": sanitize_telegram_html(res["article_html"], max_len=60000)})
-    except Exception as exc:
-        log.warning("网站生成失败: %s", exc)
-    link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">网页版</a>' if slug else ""
-    tg_err = None
-    try:
-        body = sanitize_telegram_html(res["article_html"], max_len=60000)
-        for i, chunk in enumerate(split_telegram(f"{body}{link}")):
-            if i:
-                time.sleep(1.5)
-            send_telegram(chunk)
-    except Exception as exc:
-        tg_err = exc
-        log.error("Telegram 推送失败: %s", exc)
-    HISTORY_FILE.write_text(json.dumps((history + [{"date": today, "title": res["title"], "url": res["source_url"], "target": res.get("target"), "thesis": res.get("thesis")}])[-MAX_HISTORY:], ensure_ascii=False, indent=2) + "\n", "utf-8")
-    if tg_err:
-        raise RuntimeError(f"网站已发布，但 Telegram 失败: {tg_err}")
-    log.info("发布成功：%s", res["title"])
+    pillars = tech_tree.get("pillars", {})
+    pillar_status = {k: {"name": v.get("name"), "last_updated": v.get("last_updated")} for k, v in pillars.items()}
+    compact = [{"source": c["source"], "title": c["title"], "url": c["url"], "published": c.get("published", ""), "summary": c["summary"]} for c in candidates]
+
+    screen = call_gemini_json(client, (
+        f"今天是 {today}。你是专注于【AI 大模型与非 LLM 流派（如世界模型/JEPA）+ 物理机器人（具身智能）】的前沿认知主编。\n"
+        f"当前技术树各板块上次更新时间：{json.dumps(pillar_status, ensure_ascii=False)}。\n"
+        f"近期已写标题：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
+        "请从候选列表中选出 1 条最近发布、最具实质技术/工程推进、且能优先补齐长期未更新板块的选题（拒绝纯融资通稿、口水新闻或过时旧文；若全部无实质进展则 skip）。\n"
+        "同时输出 1-2 个用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
+        f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"selected_url":"原样URL","target_pillar":"板块英文key","verify_queries":["词1","词2"]}'
+    ), temp=0.2, max_tokens=16384)
+    if screen.get("skip") is True:
+        return log.info("初筛轮空: %s", screen.get("reason"))
+
+    sel_url = str(screen.get("selected_url") or "").strip()
+    cand = next((c for c in candidates if c["url"] == sel_url), None)
+    if not cand:
+        return log.info("初筛未匹配到有效 URL，轮空。")
+
+    full_text, extra_notes = enrich_selected(cand, screen.get("verify_queries") or [])
+    allowed_urls = {cand["url"]} | {x["url"] for x in extra_notes if x.get("url")}
+    learned = tech_tree.get("learned_concepts", [])[-40:]
+    known_tags = tech_tree.get("known_tags", [])
+    target_pillar = resolve_pillar_key(str(screen.get("target_pillar") or ""), pillars)
+    pillar_info = pillars.get(target_pillar, {})
+
+    res = call_gemini_json(client, (
+        "你是一位懂行且清醒的工程师朋友，用普通人能听懂的常识和物理直觉，写一篇 500-800 字的中文短文，帮读者真正看懂这项 AI 或物理机器人进展。\n"
+        f"【所属板块】{pillar_info.get('name', target_pillar)}（key: {target_pillar}，上次进展：{pillar_info.get('last_summary', '无')}）\n"
+        f"【读者已懂概念（遇到直接跳过入门科普，往深讲）】{json.dumps(learned, ensure_ascii=False)}\n"
+        f"【已有标准 #标签 字典（务必优先复用，新公司/概念才新增，禁空格与短横线）】{json.dumps(known_tags, ensure_ascii=False)}\n"
+        "【4 步写作结构（流畅散文体，严禁【】标签或要点列表，正文末尾不要自己加 #标签）】\n"
+        "1. 开头直接标明所属技术坐标与新进展；2. 用生活/物理常识讲清以前卡在哪里；3. 用白话讲透这次到底改了什么底层做法；"
+        "4. 清醒标尺（老实交代是仿真/摆拍还是真机泛化/已量产，不吹不黑）。\n"
+        "【事实与链接红线】只引用材料里真实出现的数字/时间/主体，正文里的 <a href=\"真实URL\">自然锚文本</a> 只能使用下方材料中出现过的真实 URL，绝不编造链接；仅用 <b> <i> <a href> <blockquote>。\n"
+        f"【主材料】{json.dumps({'source': cand['source'], 'title': cand['title'], 'url': cand['url'], 'content': full_text}, ensure_ascii=False)}\n"
+        f"【核查补充材料】{json.dumps(extra_notes, ensure_ascii=False)}\n"
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","pillar":"板块英文key","article_html":"<b>标题</b>\\n\\n正文...","tags":["#标签1","#标签2"],"new_concepts":["新概念"],"progress_note":"20字内进展摘要"}'
+    ), temp=0.5, max_tokens=32768)
+    if res.get("skip") is True:
+        return log.info("精写轮空: %s", res.get("reason"))
+
+    title = str(res.get("title") or "").strip()
+    raw_html = re.sub(r"(?:\s*#[\w\u4e00-\u9fff]+)+\s*$", "", str(res.get("article_html") or "").strip())
+    if not (title and raw_html):
+        raise RuntimeError(f"成稿字段缺失: {res}")
+
+    tags = [t for t in (normalize_tag(str(x)) for x in (res.get("tags") or [])) if t][:4]
+    final_html = sanitize_telegram_html(f"{raw_html}\n\n{' '.join(tags)}" if tags else raw_html, allowed_urls=allowed_urls)
+    send_telegram(final_html)
+
+    # 强制记录原始候选 URL（绝不用模型输出的 URL），确保次日去重准确
+    history.append({"date": today, "title": title, "url": cand["url"]})
+    HISTORY_FILE.write_text(json.dumps(history[-MAX_HISTORY:], ensure_ascii=False, indent=2) + "\n", "utf-8")
+
+    p_key = resolve_pillar_key(str(res.get("pillar") or ""), pillars, fallback=target_pillar)
+    if p_key in pillars:
+        pillars[p_key]["last_updated"] = today
+        pillars[p_key]["last_summary"] = str(res.get("progress_note") or title)[:120]
+    for c in (res.get("new_concepts") or []):
+        c_str = str(c).strip()
+        if c_str and c_str not in tech_tree["learned_concepts"]:
+            tech_tree["learned_concepts"].append(c_str)
+    tech_tree["learned_concepts"] = tech_tree["learned_concepts"][-80:]
+    for t in tags:
+        if t not in tech_tree["known_tags"]:
+            tech_tree["known_tags"].append(t)
+    TECH_TREE_FILE.write_text(json.dumps(tech_tree, ensure_ascii=False, indent=2) + "\n", "utf-8")
+    log.info("推送成功，已更新 history.json 与 tech_tree.json。")
+
 
 if __name__ == "__main__":
     main()

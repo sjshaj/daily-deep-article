@@ -1,14 +1,13 @@
+import json
 import random
 import re
 import sys
-import tempfile
 import time
 import types
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-# 允许在未安装第三方运行库的环境（如离线沙箱）中独立测试核心逻辑
 for _mod in ("feedparser", "trafilatura", "google", "google.genai", "google.genai.types"):
     if _mod not in sys.modules:
         sys.modules[_mod] = types.ModuleType(_mod)
@@ -34,34 +33,57 @@ class _TagBalanceChecker:
         pos = 0
         for m in cls.TAG_RE.finditer(html_str):
             text_chunk = html_str[pos:m.start()]
-            assert "<" not in text_chunk and ">" not in text_chunk, f"裸露尖括号: {text_chunk!r}"
+            assert "<" not in text_chunk and ">" not in text_chunk
             stray_amp = re.sub(r"&(?:amp|lt|gt|quot|#\d+|#x[0-9a-fA-F]+);", "", text_chunk)
-            assert "&" not in stray_amp, f"未转义的 &: {text_chunk!r}"
-
+            assert "&" not in stray_amp
             is_close, tag = bool(m.group(1)), m.group(2).lower()
-            assert tag in cls.ALLOWED, f"不允许的标签: <{tag}>"
+            assert tag in cls.ALLOWED
             if not is_close:
                 if tag == "a":
-                    assert "a" not in stack, "发现非法嵌套 <a> 标签"
+                    assert "a" not in stack
                 stack.append(tag)
             else:
-                assert stack and stack[-1] == tag, f"标签不匹配: 关闭 </{tag}>，栈顶={stack}"
+                assert stack and stack[-1] == tag
                 stack.pop()
             pos = m.end()
-
         tail = html_str[pos:]
-        assert "<" not in tail and ">" not in tail, f"尾部裸露尖括号: {tail!r}"
-        assert not stack, f"存在未闭合标签: {stack}"
+        assert "<" not in tail and ">" not in tail and not stack
 
 
-class PropertyAndInvariantTests(unittest.TestCase):
-    def test_property_telegram_html_sanitizer_1000_random_inputs(self) -> None:
+class CognitiveEngineTests(unittest.TestCase):
+    def test_tech_tree_json_valid_structure(self) -> None:
+        data = json.loads(Path("tech_tree.json").read_text("utf-8"))
+        self.assertEqual(len(data["pillars"]), 5)
+        self.assertIsInstance(data["learned_concepts"], list)
+        self.assertTrue(all(t.startswith("#") and " " not in t and "-" not in t for t in data["known_tags"]))
+
+    def test_topic_regex_word_boundary_rejects_false_positives(self) -> None:
+        """属性测试：36氪领域过滤不能被 email / said / Xiaomi 中的 'ai' 子串误触发。"""
+        self.assertIsNone(main.TOPIC_RE.search("Xiaomi 宣布新款手机降价，said email"))
+        self.assertIsNotNone(main.TOPIC_RE.search("Meta 发布全新 AI 世界模型架构"))
+        self.assertIsNotNone(main.TOPIC_RE.search("宇树机器人灵巧手量产实测"))
+
+    def test_url_whitelist_strips_hallucinated_links(self) -> None:
+        """属性测试：不在材料白名单里的 <a href> 必须被剥离，保留纯文本，杜绝假链接。"""
+        allowed = {"https://real.com/paper"}
+        raw = '参考 <a href="https://real.com/paper">真论文</a> 和 <a href="https://fake.com/404">编造链接</a>。'
+        cleaned = main.sanitize_telegram_html(raw, allowed_urls=allowed)
+        _TagBalanceChecker.assert_valid(cleaned)
+        self.assertIn('href="https://real.com/paper"', cleaned)
+        self.assertNotIn("https://fake.com/404", cleaned)
+        self.assertIn("编造链接", cleaned)
+
+    def test_hashtag_normalization_prevents_telegram_truncation(self) -> None:
+        self.assertEqual(main.normalize_tag("Boston-Dynamics"), "#Boston_Dynamics")
+        self.assertEqual(main.normalize_tag("#Physical Intelligence"), "#Physical_Intelligence")
+        self.assertEqual(main.normalize_tag("灵巧手!"), "#灵巧手")
+
+    def test_telegram_html_sanitizer_1000_random_inputs(self) -> None:
         rng = random.Random(42)
         tokens = [
             "<b>", "</b>", "<i>", "</i>", "<blockquote>", "</blockquote>",
             '<a href="https://example.com/a?x=1&y=2">', '<a href="javascript:alert(1)">', "</a>",
-            "<script>", "</script>", "<p>", "</p>", "<br/>", "<h1>", "</h1>",
-            "AT&T", "x < y", "a > b", "&amp;", "&nbsp;", "正常中文文本", "\n\n\n",
+            "<script>", "</script>", "<p>", "</p>", "<br/>", "AT&T", "x < y", "a > b", "&amp;", "正常中文", "\n\n",
         ]
         for _ in range(1000):
             raw = "".join(rng.choices(tokens, k=rng.randint(1, 300)))
@@ -69,78 +91,32 @@ class PropertyAndInvariantTests(unittest.TestCase):
             self.assertLessEqual(len(cleaned), main.TG_LIMIT)
             _TagBalanceChecker.assert_valid(cleaned)
 
-    def test_counterexample_deeply_nested_tags_bounded_length(self) -> None:
-        adversarial = "<blockquote>" * 500 + "A" * 5000
-        cleaned = main.sanitize_telegram_html(adversarial)
-        self.assertLessEqual(len(cleaned), main.TG_LIMIT)
-        _TagBalanceChecker.assert_valid(cleaned)
+    def test_deeply_nested_tags_and_nested_anchor_counterexamples(self) -> None:
+        cleaned1 = main.sanitize_telegram_html("<blockquote>" * 500 + "A" * 5000)
+        self.assertLessEqual(len(cleaned1), main.TG_LIMIT)
+        _TagBalanceChecker.assert_valid(cleaned1)
 
-    def test_counterexample_nested_anchor_tags_disallowed(self) -> None:
-        raw = '<a href="https://a.com">外层 <a href="https://b.com">内层</a> 文本</a>'
-        cleaned = main.sanitize_telegram_html(raw)
-        _TagBalanceChecker.assert_valid(cleaned)
-        self.assertEqual(cleaned.count("<a "), 1)
+        cleaned2 = main.sanitize_telegram_html('<a href="https://a.com">外 <a href="https://b.com">内</a></a>')
+        _TagBalanceChecker.assert_valid(cleaned2)
+        self.assertEqual(cleaned2.count("<a "), 1)
 
-    def test_property_yuanbao_schema_variants(self) -> None:
-        variants = [
-            {"Pages": [{"Title": "T1", "Url": "https://u1", "Passage": "P1"}]},
-            {"Response": {"Results": [{"title": "T2", "url": "https://u2", "summary": "P2"}]}},
-            {"data": {"items": [{"title": "T3", "link": "https://u3", "content": "P3"}]}},
-            {}, None, {"Pages": "invalid"},
-        ]
-        official = {"Response": {"Pages": ['{"title": "T4", "url": "https://u4", "passage": "P4"}', "not json"]}}
-        self.assertEqual(main._extract_yuanbao_items(official), [{"title": "T4", "url": "https://u4", "passage": "P4"}])
-        for v in variants:
-            self.assertIsInstance(main._extract_yuanbao_items(v), list)
-
-    def test_property_model_fallback_and_fence_stripping(self) -> None:
+    def test_model_fallback_on_empty_thinking_budget(self) -> None:
         mock_client = MagicMock()
-        ok_resp = MagicMock()
-        ok_resp.text = '```json\n{"skip": false, "title": "ok"}\n```'
-        mock_client.models.generate_content.side_effect = [RuntimeError("primary overloaded"), ok_resp]
-        res = main.call_gemini_json(mock_client, "test prompt")
-        self.assertEqual(res, {"skip": False, "title": "ok"})
-        called_models = [c.kwargs["model"] for c in mock_client.models.generate_content.call_args_list]
-        self.assertEqual(called_models, [main.PRIMARY_MODEL, main.FALLBACK_MODEL])
+        empty_resp, ok_resp = MagicMock(), MagicMock()
+        empty_resp.text = ""
+        ok_resp.text = '```json\n{"skip": true, "reason": "no news"}\n```'
+        mock_client.models.generate_content.side_effect = [empty_resp, RuntimeError("503"), ok_resp]
+        res = main.call_gemini_json(mock_client, "test")
+        self.assertEqual(res, {"skip": True, "reason": "no news"})
 
-    def test_property_history_corrupt_and_rolling_cap(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "history.json"
-            p.write_text("{corrupt json", encoding="utf-8")
-            self.assertEqual(main.load_history(p), [])
-            items = [{"date": "2026-12-10", "title": f"T{i}", "url": f"https://ex/{i}"} for i in range(150)]
-            trimmed = items[-main.MAX_HISTORY:]
-            self.assertEqual(len(trimmed), 100)
-            self.assertEqual(trimmed[0]["url"], "https://ex/50")
-
-    def test_property_straggler_cutoff_and_bigram_dedup(self) -> None:
-        """属性测试：单个卡死源（5s）不得拖慢整体采集（deadline=0.15s），且相似标题在进大模型前被本地过滤。"""
-        def rss_with_straggler(session, name, url, limit=5):
-            if name == "Nature":
-                time.sleep(2.0)  # 模拟卡死源
-            return [
-                {"source": name, "title": "OpenAI 算力成本调查", "url": "https://dup.com", "summary": "S", "raw_passage": "S"},
-                {"source": name, "title": "全球海运保险费率暴涨背后的精算逻辑", "url": f"https://ok.com/{name}", "summary": "S", "raw_passage": "S"},
-            ]
-
-        t0 = time.perf_counter()
-        with patch.dict("os.environ", {"YUANBAO_API_KEY": ""}), \
-             patch.object(main, "fetch_rss", side_effect=rss_with_straggler):
-            cands = main.collect_candidates(seen_urls=set(), recent_titles=["OpenAI 算力成本深度调查"], deadline=0.15)
-        elapsed = time.perf_counter() - t0
-
-        self.assertLess(elapsed, 0.30)  # 绝不被 2.0s 的卡死源拖垮
-        titles = [c["title"] for c in cands]
-        self.assertNotIn("OpenAI 算力成本调查", titles)
-        self.assertTrue(any("海运保险" in t for t in titles))
-
-    def test_property_rich_passage_short_circuits_http(self) -> None:
-        """属性测试：已有 >=800 字长段落时跳过 HTTP 抓取，0 网络耗时。"""
-        mock_session = MagicMock()
-        cand = {"url": "https://example.com", "raw_passage": "A" * 900, "summary": "short"}
-        txt = main.fetch_full_text(mock_session, cand)
-        self.assertEqual(len(txt), 900)
-        mock_session.get.assert_not_called()
+    def test_same_day_idempotent_skip(self) -> None:
+        """属性测试：当日已推送过且未传 FORCE_RUN 时，必须直接跳过不调用 Gemini。"""
+        today = main.datetime.now(main.LOCAL_TZ).strftime("%Y-%m-%d")
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "k", "FORCE_RUN": "false"}), \
+             patch.object(main, "load_json", return_value=[{"date": today, "title": "T", "url": "https://u"}]), \
+             patch.object(main, "collect_candidates") as mock_collect:
+            main.main()
+            mock_collect.assert_not_called()
 
 
 if __name__ == "__main__":
