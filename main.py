@@ -1,4 +1,4 @@
-import html, json, logging, os, random, re, time
+import html, json, logging, os, re, time
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -27,23 +27,17 @@ HIGH_SIGNAL_FEEDS = [
     ("OpenAI News", "https://openai.com/news/rss.xml"),
     ("HuggingFace Blog", "https://huggingface.co/blog/feed.xml"),
     ("Ahead of AI", "https://magazine.sebastianraschka.com/feed"),
-    ("IEEE Robotics", "https://spectrum.ieee.org/rss/robotics/fulltext"),
-    ("MIT Tech Review AI", "https://www.technologyreview.com/topic/artificial-intelligence/feed/"),
 ]
 
-CHINESE_FEEDS = [
-    ("量子位", "https://www.qbitai.com/feed", False),
-    ("36氪", "https://www.36kr.com/feed", True),
-]
+# 按组织盯新仓库/新模型（国内团队常为新一代模型新建仓库，单仓库 releases.atom 会漏）
+GITHUB_ORGS = ["deepseek-ai", "QwenLM", "ByteDance-Seed", "zai-org", "MoonshotAI", "MiniMax-AI",
+               "stepfun-ai", "unitreerobotics", "Physical-Intelligence"]
+HF_ORGS = ["deepseek-ai", "Qwen", "ByteDance-Seed", "zai-org", "moonshotai", "MiniMaxAI",
+           "stepfun-ai", "unitreerobotics", "physical-intelligence"]
+ORG_WINDOW_DAYS, ORG_LIMIT = 21, 3
 NOISE_KEYWORDS = ("融资快讯", "限时优惠", "早报", "大会致辞", "招聘启事", "抽奖")
 TOPIC_RE = re.compile(r"(?:(?<![a-z])(?:ai|openai|llm|jepa|vla)(?![a-z])|大模型|机器人|具身|算力|芯片|传感器|灵巧手|世界模型|开源|推理|多模态)", re.I)
 
-CHINA_RADAR_TEMPLATES = [
-    "{ym} 宇树 OR 智元 OR 银河通用 OR 优必选 机器人 开源 OR 量产 OR 实测",
-    "{ym} 灵巧手 视触觉传感器 谐波减速器 交付 成本",
-    "{ym} DeepSeek OR 通义千问 OR 开源大模型 架构 推理 论文",
-    "{ym} 世界模型 OR 具身智能 真机训练 数据集 开源",
-]
 
 BLOCKED_HOSTS = ("mp.weixin.qq.com",)  # 云端抓不到正文的站点，采集时直接丢弃
 
@@ -126,6 +120,63 @@ def fetch_rss(session: requests.Session, name: str, url: str, filter_noise: bool
         return []
 
 
+def _fresh(iso: str) -> bool:
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")) >= datetime.now(timezone.utc) - timedelta(days=ORG_WINDOW_DAYS)
+    except ValueError:
+        return False
+
+
+def fetch_github_org(session: requests.Session, org: str) -> list[dict[str, str]]:
+    hdr = {"Accept": "application/vnd.github+json", "User-Agent": "daily-deep-article"}
+    tok = os.environ.get("GITHUB_TOKEN", "").strip()
+    if tok:
+        hdr["Authorization"] = f"Bearer {tok}"
+    try:
+        r = session.get(f"https://api.github.com/orgs/{org}/repos", params={"sort": "created", "direction": "desc", "per_page": ORG_LIMIT},
+                        headers=hdr, timeout=(5.0, 12.0))
+        r.raise_for_status()
+        out = []
+        for repo in r.json():
+            if repo.get("fork") or repo.get("archived") or not _fresh(str(repo.get("created_at") or "")):
+                continue
+            full, branch = repo["full_name"], repo.get("default_branch") or "main"
+            desc = clean_text(repo.get("description") or "", 320)
+            out.append({
+                "source": f"GitHub {org}", "title": f"{org} 新仓库 {repo['name']}" + (f"：{desc[:80]}" if desc else ""),
+                "url": repo["html_url"], "published": str(repo.get("created_at") or "")[:10],
+                "summary": f"{desc or '（无描述）'}；语言 {repo.get('language') or '未知'}，star {repo.get('stargazers_count', 0)}",
+                "raw_passage": "", "readme_url": f"https://raw.githubusercontent.com/{full}/{branch}/README.md",
+            })
+        return out
+    except Exception as exc:
+        log.warning("GitHub 组织 [%s] 跳过: %s", org, exc)
+        return []
+
+
+def fetch_hf_org(session: requests.Session, org: str) -> list[dict[str, str]]:
+    try:
+        r = session.get("https://huggingface.co/api/models", params={"author": org, "sort": "createdAt", "direction": -1, "limit": ORG_LIMIT, "full": "true"},
+                        headers=HEADERS, timeout=(5.0, 12.0))
+        r.raise_for_status()
+        out = []
+        for m in r.json():
+            mid = m.get("id") or m.get("modelId") or ""
+            if not mid or not _fresh(str(m.get("createdAt") or "")):
+                continue
+            tags = [t for t in (m.get("tags") or []) if not t.startswith(("region:", "endpoints", "deploy:"))][:8]
+            out.append({
+                "source": f"HuggingFace {org}", "title": f"{org} 新模型 {mid.split('/', 1)[-1]}",
+                "url": f"https://huggingface.co/{mid}", "published": str(m.get("createdAt") or "")[:10],
+                "summary": f"任务 {m.get('pipeline_tag') or '未标注'}；标签 {', '.join(tags) or '无'}",
+                "raw_passage": "", "readme_url": f"https://huggingface.co/{mid}/raw/main/README.md",
+            })
+        return out
+    except Exception as exc:
+        log.warning("HuggingFace 组织 [%s] 跳过: %s", org, exc)
+        return []
+
+
 def _extract_yuanbao_items(payload: Any) -> list[dict[str, Any]]:
     if not isinstance(payload, dict):
         return []
@@ -174,19 +225,15 @@ def fetch_yuanbao(session: requests.Session, query: str, api_key: str) -> list[d
 
 
 def collect_candidates(seen_urls: set[str], recent_titles: list[str], deadline: float = COLLECT_DEADLINE) -> list[dict[str, str]]:
-    yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
-    ym = datetime.now(LOCAL_TZ).strftime("%Y年%m月")
-    yb_queries = [t.format(ym=ym) for t in random.sample(CHINA_RADAR_TEMPLATES, k=2)] if yb_key else []
+    # 候选只来自官方博客/论文 RSS 与 GitHub、HF 组织；元宝只用于写作阶段核查
     recent_bg = [_bigrams(t) for t in recent_titles]
-
-    pool = ThreadPoolExecutor(max_workers=len(HIGH_SIGNAL_FEEDS) + len(CHINESE_FEEDS) + max(len(yb_queries), 1))
+    jobs = ([(n, fetch_rss, (n, u, False, False)) for n, u in HIGH_SIGNAL_FEEDS]
+            + [(f"GitHub {o}", fetch_github_org, (o,)) for o in GITHUB_ORGS]
+            + [(f"HF {o}", fetch_hf_org, (o,)) for o in HF_ORGS])
+    pool = ThreadPoolExecutor(max_workers=min(len(jobs), 16))
     with requests.Session() as session:
-        names = [n for n, _ in HIGH_SIGNAL_FEEDS] + [n for n, _, _ in CHINESE_FEEDS] + [f"元宝[{q}]" for q in yb_queries]
-        futs = (
-            [pool.submit(fetch_rss, session, n, u, False, False) for n, u in HIGH_SIGNAL_FEEDS]
-            + [pool.submit(fetch_rss, session, n, u, True, req_topic) for n, u, req_topic in CHINESE_FEEDS]
-            + [pool.submit(fetch_yuanbao, session, q, yb_key) for q in yb_queries]
-        )
+        names = [n for n, _, _ in jobs]
+        futs = [pool.submit(fn, session, *args) for _, fn, args in jobs]
         done, not_done = wait(futs, timeout=deadline)
         for f in not_done:
             f.cancel()
@@ -257,6 +304,18 @@ def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_t
 
 def fetch_full_text(session: requests.Session, cand: dict[str, str]) -> str:
     fb = cand.get("raw_passage") or cand.get("summary") or ""
+    if cand.get("readme_url"):
+        try:
+            r = session.get(cand["readme_url"], headers=HEADERS, timeout=(5.0, 15.0))
+            if r.status_code == 200 and r.text.strip():
+                md = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", r.text)  # 去图片
+                md = re.sub(r"<[^>]+>", " ", re.sub(r"^---\n.*?\n---\n", "", md, flags=re.S))  # 去 front matter 与 HTML
+                md = re.sub(r"\s+", " ", html.unescape(md)).strip()
+                if len(md) > len(fb):
+                    return md[:6000]
+        except Exception as exc:
+            log.warning("README 抓取失败 (%s): %s", cand["readme_url"], exc)
+        return fb[:6000]
     if len(fb) >= 800:
         return fb[:6000]
     try:
