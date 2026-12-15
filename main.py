@@ -27,13 +27,16 @@ HIGH_SIGNAL_FEEDS = [
     ("OpenAI News", "https://openai.com/news/rss.xml"),
     ("HuggingFace Blog", "https://huggingface.co/blog/feed.xml"),
     ("Ahead of AI", "https://magazine.sebastianraschka.com/feed"),
+    ("Anthropic Research", "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml"),
+    ("Anthropic Engineering", "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml"),
 ]
 
 # 按组织盯新仓库/新模型（国内团队常为新一代模型新建仓库，单仓库 releases.atom 会漏）
 GITHUB_ORGS = ["deepseek-ai", "QwenLM", "ByteDance-Seed", "zai-org", "MoonshotAI", "MiniMax-AI",
                "stepfun-ai", "unitreerobotics", "Physical-Intelligence"]
 HF_ORGS = ["deepseek-ai", "Qwen", "ByteDance-Seed", "zai-org", "moonshotai", "MiniMaxAI",
-           "stepfun-ai", "unitreerobotics", "physical-intelligence"]
+           "stepfun-ai", "unitreerobotics", "physical-intelligence",
+           "meta-llama", "mistralai", "nvidia"]  # 海外只盯 HF，不盯其 GitHub
 ORG_WINDOW_DAYS, ORG_LIMIT = 21, 3
 NOISE_KEYWORDS = ("融资快讯", "限时优惠", "早报", "大会致辞", "招聘启事", "抽奖")
 TOPIC_RE = re.compile(r"(?:(?<![a-z])(?:ai|openai|llm|jepa|vla)(?![a-z])|大模型|机器人|具身|算力|芯片|传感器|灵巧手|世界模型|开源|推理|多模态)", re.I)
