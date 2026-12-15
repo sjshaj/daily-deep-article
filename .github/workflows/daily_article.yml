@@ -22,6 +22,7 @@ concurrency:
 jobs:
   generate-and-push:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -48,6 +49,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           FORCE_RUN: ${{ inputs.force || 'false' }}
           TZ_OFFSET_HOURS: "8"
+          PRIMARY_MODEL: ${{ vars.PRIMARY_MODEL }}
+          FALLBACK_MODEL: ${{ vars.FALLBACK_MODEL }}
         run: |
           git pull --ff-only origin "${{ github.ref_name }}" || true
           python main.py

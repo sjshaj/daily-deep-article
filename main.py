@@ -11,10 +11,12 @@ from google.genai import types
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger(__name__)
 
-PRIMARY_MODEL, FALLBACK_MODEL = "gemini-4-hydrogen", "gemini-3.8-flash"
+PRIMARY_MODEL = os.environ.get("PRIMARY_MODEL", "").strip() or "gemini-4-hydrogen"
+FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "").strip() or "gemini-3.8-flash"
 HISTORY_FILE, TECH_TREE_FILE = Path("history.json"), Path("tech_tree.json")
 MAX_HISTORY, RECENT_DEDUP, TG_LIMIT = 100, 30, 4096
-COLLECT_DEADLINE, ENRICH_DEADLINE, MAX_HTML_BYTES = 10.0, 10.0, 512 * 1024
+COLLECT_DEADLINE, ENRICH_DEADLINE, MAX_HTML_BYTES = 25.0, 25.0, 512 * 1024
+MIN_TEXT_CHARS, MAX_TRIES = 350, 3
 HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0 Safari/537.36"}
 YUANBAO_URL = "https://api.wsa.cloud.tencent.com/SearchPro"
 LOCAL_TZ = timezone(timedelta(hours=int(os.environ.get("TZ_OFFSET_HOURS", "8"))))
@@ -98,7 +100,7 @@ def _entry_date(entry: Any) -> str:
 
 def fetch_rss(session: requests.Session, name: str, url: str, filter_noise: bool = False, require_topic: bool = False, limit: int = 5) -> list[dict[str, str]]:
     try:
-        r = session.get(url, headers=HEADERS, timeout=(3.0, 6.0))
+        r = session.get(url, headers=HEADERS, timeout=(5.0, 12.0))
         r.raise_for_status()
         out = []
         for e in (getattr(feedparser.parse(r.content), "entries", []) or []):
@@ -139,7 +141,7 @@ def fetch_yuanbao(session: requests.Session, query: str, api_key: str) -> list[d
         return []
     try:
         r = session.post(
-            YUANBAO_URL, json={"Query": query}, timeout=(3.0, 7.0),
+            YUANBAO_URL, json={"Query": query}, timeout=(5.0, 12.0),
             headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {api_key}"},
         )
         r.raise_for_status()
@@ -167,6 +169,7 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str], deadline: 
 
     pool = ThreadPoolExecutor(max_workers=len(HIGH_SIGNAL_FEEDS) + len(CHINESE_FEEDS) + max(len(yb_queries), 1))
     with requests.Session() as session:
+        names = [n for n, _ in HIGH_SIGNAL_FEEDS] + [n for n, _, _ in CHINESE_FEEDS] + [f"元宝[{q}]" for q in yb_queries]
         futs = (
             [pool.submit(fetch_rss, session, n, u, False, False) for n, u in HIGH_SIGNAL_FEEDS]
             + [pool.submit(fetch_rss, session, n, u, True, req_topic) for n, u, req_topic in CHINESE_FEEDS]
@@ -175,28 +178,45 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str], deadline: 
         done, not_done = wait(futs, timeout=deadline)
         for f in not_done:
             f.cancel()
+        if not_done:
+            log.warning("采集超时（%.0fs）未完成的源: %s", deadline, "、".join(n for n, f in zip(names, futs) if f in not_done))
         pool.shutdown(wait=False)
 
-    deduped, local_seen = [], set(seen_urls)
+    deduped, local_seen, raw_count = [], set(seen_urls), 0
     for f in futs:
         if f in done and not f.cancelled():
+            raw_count += len(f.result())
             for item in f.result():
                 if item["url"] not in local_seen and not is_similar_title(item["title"], recent_bg):
                     local_seen.add(item["url"])
                     deduped.append(item)
+    log.info("候选：原始 %d 条 -> 去重后 %d 条", raw_count, len(deduped))
     return deduped
 
 
-def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_tokens: int = 16384) -> dict[str, Any]:
+_THINK_FALLBACK: set[str] = set()  # 不接受 thinking_budget 的模型，改用 thinking_level
+
+
+def _thinking(model: str, budget: int) -> Any:
+    if model in _THINK_FALLBACK:
+        return types.ThinkingConfig(thinking_level="low" if budget <= 2048 else "medium")
+    return types.ThinkingConfig(thinking_budget=budget)
+
+
+def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_tokens: int = 16384, thinking_budget: int = 1024) -> dict[str, Any]:
     last_err: Exception | None = None
     for model in (PRIMARY_MODEL, FALLBACK_MODEL):
-        for attempt in range(2):
+        attempt, overloaded = 0, 0
+        while attempt < 2:
             try:
                 log.info("调用 Gemini: %s (attempt %d)", model, attempt + 1)
+                t0 = time.time()
                 resp = client.models.generate_content(
                     model=model, contents=prompt,
-                    config=types.GenerateContentConfig(response_mime_type="application/json", temperature=temp, max_output_tokens=max_tokens),
+                    config=types.GenerateContentConfig(response_mime_type="application/json", temperature=temp, max_output_tokens=max_tokens,
+                                                       thinking_config=_thinking(model, thinking_budget)),
                 )
+                log.info("Gemini %s 返回，用时 %.0fs", model, time.time() - t0)
                 txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (resp.text or "").strip()))
                 if not txt:
                     raise ValueError("模型返回空文本（思考额度耗尽或内容为空）")
@@ -205,9 +225,19 @@ def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_t
                     raise ValueError(f"非 JSON 对象: {type(data)}")
                 return data
             except Exception as exc:
+                msg = str(exc)
+                if "thinking" in msg.lower() and ("400" in msg or "INVALID_ARGUMENT" in msg) and model not in _THINK_FALLBACK:
+                    log.warning("模型 %s 不接受 thinking_budget，改用 thinking_level 重试", model)
+                    _THINK_FALLBACK.add(model)
+                    continue  # 不计入重试次数
                 log.warning("模型 %s 第 %d 次失败: %s", model, attempt + 1, exc)
                 last_err = exc
-                time.sleep(2.0)
+                attempt += 1
+                if "503" in msg or "UNAVAILABLE" in msg or "429" in msg:
+                    overloaded += 1
+                    time.sleep(5.0 * (3 ** (overloaded - 1)))  # 5s, 15s
+                else:
+                    time.sleep(2.0)
     raise RuntimeError(f"主备模型均失败: {last_err}")
 
 
@@ -216,7 +246,7 @@ def fetch_full_text(session: requests.Session, cand: dict[str, str]) -> str:
     if len(fb) >= 800:
         return fb[:6000]
     try:
-        with session.get(cand["url"], headers=HEADERS, timeout=(3.0, 7.0), stream=True) as r:
+        with session.get(cand["url"], headers=HEADERS, timeout=(5.0, 15.0), stream=True) as r:
             r.raise_for_status()
             chunks, total = [], 0
             for chunk in r.iter_content(chunk_size=16384):
@@ -344,6 +374,28 @@ def send_telegram(html_text: str) -> None:
         log.warning("Telegram 部分成功 %d/%d", success_count, len(chat_ids))
 
 
+def write_article(client: genai.Client, cand: dict[str, str], pick: dict[str, Any], full_text: str, extra_notes: list[dict[str, str]], tech_tree: dict[str, Any], pillars: dict[str, Any]) -> dict[str, Any]:
+    learned = tech_tree.get("learned_concepts", [])[-40:]
+    known_tags = tech_tree.get("known_tags", [])
+    target_pillar = resolve_pillar_key(str(pick.get("target_pillar") or ""), pillars)
+    pillar_info = pillars.get(target_pillar, {})
+
+    return call_gemini_json(client, (
+        "你是一位懂行且清醒的工程师朋友，用普通人能听懂的常识和物理直觉，写一篇 500-800 字的中文短文，帮读者真正看懂这项 AI 或物理机器人进展。\n"
+        f"【所属板块】{pillar_info.get('name', target_pillar)}（key: {target_pillar}，上次进展：{pillar_info.get('last_summary', '无')}）\n"
+        f"【读者已懂概念（遇到直接跳过入门科普，往深讲）】{json.dumps(learned, ensure_ascii=False)}\n"
+        f"【已有标准 #标签 字典（务必优先复用，新公司/概念才新增，禁空格与短横线）】{json.dumps(known_tags, ensure_ascii=False)}\n"
+        "【4 步写作结构（流畅散文体，严禁【】标签或要点列表，正文末尾不要自己加 #标签）】\n"
+        "1. 开头直接标明所属技术坐标与新进展；2. 用生活/物理常识讲清以前卡在哪里；3. 用白话讲透这次到底改了什么底层做法；"
+        "4. 清醒标尺（老实交代是仿真/摆拍还是真机泛化/已量产，不吹不黑）。\n"
+        "【事实与链接红线】只引用材料里真实出现的数字/时间/主体，正文里的 <a href=\"真实URL\">自然锚文本</a> 只能使用下方材料中出现过的真实 URL，绝不编造链接；仅用 <b> <i> <a href> <blockquote>。\n"
+        f"【主材料】{json.dumps({'source': cand['source'], 'title': cand['title'], 'url': cand['url'], 'content': full_text}, ensure_ascii=False)}\n"
+        f"【核查补充材料】{json.dumps(extra_notes, ensure_ascii=False)}\n"
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","pillar":"板块英文key","article_html":"<b>标题</b>\\n\\n正文...","tags":["#标签1","#标签2"],"new_concepts":["新概念"],"progress_note":"20字内进展摘要"}'
+    ), temp=0.5, max_tokens=32768, thinking_budget=4096)
+
+
+
 def main() -> None:
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         raise RuntimeError("缺少 GEMINI_API_KEY")
@@ -370,41 +422,50 @@ def main() -> None:
         f"今天是 {today}。你是专注于【AI 大模型与非 LLM 流派（如世界模型/JEPA）+ 物理机器人（具身智能）】的前沿认知主编。\n"
         f"当前技术树各板块上次更新时间：{json.dumps(pillar_status, ensure_ascii=False)}。\n"
         f"近期已写标题：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
-        "请从候选列表中选出 1 条最近发布、最具实质技术/工程推进、且能优先补齐长期未更新板块的选题（拒绝纯融资通稿、口水新闻或过时旧文；若全部无实质进展则 skip）。\n"
-        "同时输出 1-2 个用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
+        "请从候选列表中按优先级选出最多 3 条最近发布、最具实质技术/工程推进、且能优先补齐长期未更新板块的选题（拒绝纯融资通稿、口水新闻或过时旧文；若全部无实质进展则 skip）。\n"
+        "每条同时输出 1-2 个用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
         f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"selected_url":"原样URL","target_pillar":"板块英文key","verify_queries":["词1","词2"]}'
-    ), temp=0.2, max_tokens=16384)
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"candidates":[{"selected_url":"原样URL","target_pillar":"板块英文key","verify_queries":["词1","词2"]}]}（candidates 按优先级排序，最多 3 条）'
+    ), temp=0.2, max_tokens=16384, thinking_budget=1024)
     if screen.get("skip") is True:
         return log.info("初筛轮空: %s", screen.get("reason"))
 
-    sel_url = str(screen.get("selected_url") or "").strip()
-    cand = next((c for c in candidates if c["url"] == sel_url), None)
-    if not cand:
+    picks = screen.get("candidates")
+    if not isinstance(picks, list):
+        picks = [screen] if screen.get("selected_url") else []
+    shortlist, used = [], set()
+    for pk in picks:
+        if not isinstance(pk, dict):
+            continue
+        u = str(pk.get("selected_url") or "").strip()
+        c = next((x for x in candidates if x["url"] == u), None)
+        if c and u not in used:
+            used.add(u)
+            shortlist.append((c, pk))
+        if len(shortlist) >= MAX_TRIES:
+            break
+    if not shortlist:
         return log.info("初筛未匹配到有效 URL，轮空。")
+    for i, (c, _) in enumerate(shortlist, 1):
+        log.info("初筛入围 %d: %s | %s", i, c["title"], c["url"])
 
-    full_text, extra_notes = enrich_selected(cand, screen.get("verify_queries") or [])
-    allowed_urls = {cand["url"]} | {x["url"] for x in extra_notes if x.get("url")}
-    learned = tech_tree.get("learned_concepts", [])[-40:]
-    known_tags = tech_tree.get("known_tags", [])
-    target_pillar = resolve_pillar_key(str(screen.get("target_pillar") or ""), pillars)
-    pillar_info = pillars.get(target_pillar, {})
-
-    res = call_gemini_json(client, (
-        "你是一位懂行且清醒的工程师朋友，用普通人能听懂的常识和物理直觉，写一篇 500-800 字的中文短文，帮读者真正看懂这项 AI 或物理机器人进展。\n"
-        f"【所属板块】{pillar_info.get('name', target_pillar)}（key: {target_pillar}，上次进展：{pillar_info.get('last_summary', '无')}）\n"
-        f"【读者已懂概念（遇到直接跳过入门科普，往深讲）】{json.dumps(learned, ensure_ascii=False)}\n"
-        f"【已有标准 #标签 字典（务必优先复用，新公司/概念才新增，禁空格与短横线）】{json.dumps(known_tags, ensure_ascii=False)}\n"
-        "【4 步写作结构（流畅散文体，严禁【】标签或要点列表，正文末尾不要自己加 #标签）】\n"
-        "1. 开头直接标明所属技术坐标与新进展；2. 用生活/物理常识讲清以前卡在哪里；3. 用白话讲透这次到底改了什么底层做法；"
-        "4. 清醒标尺（老实交代是仿真/摆拍还是真机泛化/已量产，不吹不黑）。\n"
-        "【事实与链接红线】只引用材料里真实出现的数字/时间/主体，正文里的 <a href=\"真实URL\">自然锚文本</a> 只能使用下方材料中出现过的真实 URL，绝不编造链接；仅用 <b> <i> <a href> <blockquote>。\n"
-        f"【主材料】{json.dumps({'source': cand['source'], 'title': cand['title'], 'url': cand['url'], 'content': full_text}, ensure_ascii=False)}\n"
-        f"【核查补充材料】{json.dumps(extra_notes, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","pillar":"板块英文key","article_html":"<b>标题</b>\\n\\n正文...","tags":["#标签1","#标签2"],"new_concepts":["新概念"],"progress_note":"20字内进展摘要"}'
-    ), temp=0.5, max_tokens=32768)
-    if res.get("skip") is True:
-        return log.info("精写轮空: %s", res.get("reason"))
+    res, cand, allowed_urls, target_pillar = None, None, set(), ""
+    for i, (cand, pick) in enumerate(shortlist, 1):
+        full_text, extra_notes = enrich_selected(cand, pick.get("verify_queries") or [])
+        log.info("候选 %d 正文 %d 字，补充材料 %d 条", i, len(full_text), len(extra_notes))
+        if len(full_text) < MIN_TEXT_CHARS and not extra_notes:
+            log.info("候选 %d 正文不足 %d 字且无补充材料，换下一条", i, MIN_TEXT_CHARS)
+            continue
+        res = write_article(client, cand, pick, full_text, extra_notes, tech_tree, pillars)
+        if res.get("skip") is True:
+            log.info("候选 %d 精写轮空: %s", i, res.get("reason"))
+            res = None
+            continue
+        allowed_urls = {cand["url"]} | {x["url"] for x in extra_notes if x.get("url")}
+        target_pillar = resolve_pillar_key(str(pick.get("target_pillar") or ""), pillars)
+        break
+    if res is None:
+        return log.info("入围的 %d 条全部失败，今日轮空。", len(shortlist))
 
     title = str(res.get("title") or "").strip()
     raw_html = re.sub(r"(?:\s*#[\w\u4e00-\u9fff]+)+\s*$", "", str(res.get("article_html") or "").strip())

@@ -17,6 +17,8 @@ if not hasattr(sys.modules["google.genai"], "types"):
     sys.modules["google.genai"].types = sys.modules["google.genai.types"]
 if not hasattr(sys.modules["google.genai.types"], "GenerateContentConfig"):
     sys.modules["google.genai.types"].GenerateContentConfig = lambda **kw: kw
+if not hasattr(sys.modules["google.genai.types"], "ThinkingConfig"):
+    sys.modules["google.genai.types"].ThinkingConfig = lambda **kw: kw
 if not hasattr(sys.modules["google.genai"], "Client"):
     sys.modules["google.genai"].Client = MagicMock
 
