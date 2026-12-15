@@ -31,8 +31,8 @@
     },
     "embodied_brain_control": {
       "name": "具身大脑与运动控制",
-      "last_updated": null,
-      "last_summary": "",
+      "last_updated": "2026-12-16",
+      "last_summary": "Ash模型在8GB Jetson实现纯仿真训练真机部署",
       "default_tags": [
         "#具身大脑",
         "#VLA",
@@ -52,7 +52,9 @@
     }
   },
   "learned_concepts": [
-    "UnifoLM-WBT"
+    "UnifoLM-WBT",
+    "Ash-Droid",
+    "SO-101"
   ],
   "known_tags": [
     "#LLM架构",

@@ -11,5 +11,13 @@
     "urls": [
       "https://github.com/unitreerobotics/unifolm-decoupled-wbt"
     ]
+  },
+  {
+    "date": "2026-12-16",
+    "title": "8GB边缘板载驱动机械臂，Sim2Real无真机示教闭环落地",
+    "url": "https://huggingface.co/blog/MultiverseComputingCAI/ash-on-a-real-robot-arm",
+    "urls": [
+      "https://huggingface.co/blog/MultiverseComputingCAI/ash-on-a-real-robot-arm"
+    ]
   }
 ]
