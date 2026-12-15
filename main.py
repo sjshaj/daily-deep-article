@@ -423,7 +423,7 @@ def main() -> None:
     tg_err = None
     try:
         body = sanitize_telegram_html(res["article_html"], max_len=60000)
-        for i, chunk in enumerate(split_telegram(f"<b>{html.escape(res['title'])}</b>\n\n{body}{link}")):
+        for i, chunk in enumerate(split_telegram(f"{body}{link}")):
             if i:
                 time.sleep(1.5)
             send_telegram(chunk)
