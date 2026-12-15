@@ -412,8 +412,19 @@ def main() -> None:
         raise RuntimeError(f"成稿字段缺失: {res}")
 
     tags = [t for t in (normalize_tag(str(x)) for x in (res.get("tags") or [])) if t][:4]
-    final_html = sanitize_telegram_html(f"{raw_html}\n\n{' '.join(tags)}" if tags else raw_html, allowed_urls=allowed_urls)
-    send_telegram(final_html)
+    final_html = sanitize_telegram_html(f"{raw_html}\n\n{' '.join(tags)}" if tags else raw_html, max_len=TG_LIMIT - 150, allowed_urls=allowed_urls)
+
+    # 先发网站（与旧版一致），失败不影响 Telegram
+    link = ""
+    try:
+        import site_builder
+        now = datetime.now(LOCAL_TZ)
+        slug = site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": title,
+                                     "source_url": cand["url"], "html": final_html})
+        link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">网页版</a>'
+    except Exception as exc:
+        log.warning("网站生成失败: %s", exc)
+    send_telegram(final_html + link)
 
     # 强制记录原始候选 URL（绝不用模型输出的 URL），确保次日去重准确
     history.append({"date": today, "title": title, "url": cand["url"]})

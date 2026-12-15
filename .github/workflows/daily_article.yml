@@ -52,15 +52,15 @@ jobs:
           git pull --ff-only origin "${{ github.ref_name }}" || true
           python main.py
 
-      - name: Commit and push updated history.json and tech_tree.json
+      - name: Commit and push updated history.json, tech_tree.json and site (docs/)
         if: always()
         run: |
-          if git diff --quiet history.json tech_tree.json; then
+          git add -A history.json tech_tree.json docs
+          if git diff --cached --quiet; then
             echo "State unchanged, skipping commit."
           else
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add history.json tech_tree.json
-            git commit -m "chore: update history and tech_tree [skip ci]"
+            git commit -m "chore: daily post $(date -u +%F) [skip ci]"
             git push
           fi
