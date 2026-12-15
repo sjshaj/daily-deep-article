@@ -37,7 +37,8 @@ GITHUB_ORGS = ["deepseek-ai", "QwenLM", "ByteDance-Seed", "zai-org", "MoonshotAI
 HF_ORGS = ["deepseek-ai", "Qwen", "ByteDance-Seed", "zai-org", "moonshotai", "MiniMaxAI",
            "stepfun-ai", "unitreerobotics", "physical-intelligence",
            "meta-llama", "mistralai", "nvidia"]  # 海外只盯 HF，不盯其 GitHub
-ORG_WINDOW_DAYS, ORG_LIMIT = 21, 3
+ORG_WINDOW_DAYS, ORG_LIMIT = 21, 5
+RSS_LIMIT, MAX_ITEMS_PER_TOPIC, TOTAL_TEXT_BUDGET = 8, 4, 12000
 NOISE_KEYWORDS = ("融资快讯", "限时优惠", "早报", "大会致辞", "招聘启事", "抽奖")
 TOPIC_RE = re.compile(r"(?:(?<![a-z])(?:ai|openai|llm|jepa|vla)(?![a-z])|大模型|机器人|具身|算力|芯片|传感器|灵巧手|世界模型|开源|推理|多模态)", re.I)
 
@@ -96,7 +97,7 @@ def _entry_date(entry: Any) -> str:
     return str(entry.get("published") or entry.get("updated") or "")[:10]
 
 
-def fetch_rss(session: requests.Session, name: str, url: str, filter_noise: bool = False, require_topic: bool = False, limit: int = 5) -> list[dict[str, str]]:
+def fetch_rss(session: requests.Session, name: str, url: str, filter_noise: bool = False, require_topic: bool = False, limit: int = RSS_LIMIT) -> list[dict[str, str]]:
     try:
         r = session.get(url, headers=HEADERS, timeout=(5.0, 12.0))
         r.raise_for_status()
@@ -339,24 +340,29 @@ def fetch_full_text(session: requests.Session, cand: dict[str, str]) -> str:
     return fb[:6000]
 
 
-def enrich_selected(cand: dict[str, str], verify_queries: list[str], deadline: float = ENRICH_DEADLINE) -> tuple[str, list[dict[str, str]]]:
+def enrich_selected(cands: list[dict[str, str]], verify_queries: list[str], deadline: float = ENRICH_DEADLINE) -> tuple[list[str], list[dict[str, str]]]:
+    """同一选题下的多条主材料并行抓正文，外加元宝核查。每条正文按总预算均分（至少 2500 字）。"""
     yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
     queries = [q.strip() for q in verify_queries if isinstance(q, str) and q.strip()][:2]
-    pool = ThreadPoolExecutor(max_workers=1 + len(queries))
+    per_item = max(2500, TOTAL_TEXT_BUDGET // max(len(cands), 1))
+    pool = ThreadPoolExecutor(max_workers=len(cands) + len(queries))
     with requests.Session() as session:
-        ft_fut = pool.submit(fetch_full_text, session, cand)
+        ft_futs = [pool.submit(fetch_full_text, session, c) for c in cands]
         yb_futs = [pool.submit(fetch_yuanbao, session, q, yb_key) for q in queries]
-        done, not_done = wait([ft_fut] + yb_futs, timeout=deadline)
+        done, not_done = wait(ft_futs + yb_futs, timeout=deadline)
         for f in not_done:
             f.cancel()
         pool.shutdown(wait=False)
 
-    full_text = ft_fut.result() if ft_fut in done and not ft_fut.cancelled() else (cand.get("raw_passage") or cand.get("summary") or "")[:6000]
+    texts = []
+    for c, f in zip(cands, ft_futs):
+        t = f.result() if f in done and not f.cancelled() else (c.get("raw_passage") or c.get("summary") or "")
+        texts.append(t[:per_item])
     extra: list[dict[str, str]] = []
     for f in yb_futs:
         if f in done and not f.cancelled():
             extra.extend(f.result()[:3])
-    return full_text, extra
+    return texts, extra
 
 
 def _sanitize_once(raw_html: str, allowed_urls: set[str] | None = None) -> str:
@@ -450,14 +456,16 @@ def send_telegram(html_text: str) -> None:
         log.warning("Telegram 部分成功 %d/%d", success_count, len(chat_ids))
 
 
-def write_article(client: genai.Client, cand: dict[str, str], pick: dict[str, Any], full_text: str, extra_notes: list[dict[str, str]], tech_tree: dict[str, Any], pillars: dict[str, Any]) -> dict[str, Any]:
+def write_article(client: genai.Client, cands: list[dict[str, str]], pick: dict[str, Any], texts: list[str], extra_notes: list[dict[str, str]], tech_tree: dict[str, Any], pillars: dict[str, Any]) -> dict[str, Any]:
     learned = tech_tree.get("learned_concepts", [])[-40:]
     known_tags = tech_tree.get("known_tags", [])
     target_pillar = resolve_pillar_key(str(pick.get("target_pillar") or ""), pillars)
     pillar_info = pillars.get(target_pillar, {})
 
     return call_gemini_json(client, (
-        "你是一位懂行且清醒的工程师朋友，用普通人能听懂的常识和物理直觉，写一篇 500-800 字的中文短文，帮读者真正看懂这项 AI 或物理机器人进展。\n"
+        "你是一位懂行且清醒的工程师朋友，用普通人能听懂的常识和物理直觉，写一篇 500-1000 字的中文短文，帮读者真正看懂这项 AI 或物理机器人进展。\n"
+        f"【本篇聚焦问题】{pick.get('focus') or '由你从主材料中定一个具体技术问题'}\n"
+        "【范围】全文只讲上面这一个具体技术问题，写窄写深。主材料可能有多条、来自不同机构：只用与该问题直接相关的部分，可以并列交代各家的具体做法和数字差异；与该问题无关的内容一律不写。若某条主材料与该问题关系不大，直接忽略它。\n"
         f"【所属板块】{pillar_info.get('name', target_pillar)}（key: {target_pillar}，上次进展：{pillar_info.get('last_summary', '无')}）\n"
         f"【读者已懂概念（遇到直接跳过入门科普，往深讲）】{json.dumps(learned, ensure_ascii=False)}\n"
         f"【已有标准 #标签 字典（务必优先复用，新公司/概念才新增，禁空格与短横线）】{json.dumps(known_tags, ensure_ascii=False)}\n"
@@ -466,7 +474,7 @@ def write_article(client: genai.Client, cand: dict[str, str], pick: dict[str, An
         "4. 清醒标尺（老实交代是仿真/摆拍还是真机泛化/已量产，不吹不黑）。\n"
         "【文风硬约束】禁用任何比喻和修辞（不许写“像……一样”，不许把技术比作手术刀、办事员之类的物件或人）；禁用“不是/没有……而是……”这类转折句；禁用对偶、排比；禁用“然而、与此同时、值得注意的是、说白了、总而言之”等过渡套话；结尾不许抒情、升华或喊口号，事实讲完就停。只用平实陈述句讲事实、工程原理和真实边界。\n"
         "【事实与链接红线】只引用材料里真实出现的数字/时间/主体，正文里的 <a href=\"真实URL\">自然锚文本</a> 只能使用下方材料中出现过的真实 URL，绝不编造链接；仅用 <b> <i> <a href> <blockquote>。\n"
-        f"【主材料】{json.dumps({'source': cand['source'], 'title': cand['title'], 'url': cand['url'], 'content': full_text}, ensure_ascii=False)}\n"
+        f"【主材料（{len(cands)} 条）】{json.dumps([{'source': c['source'], 'title': c['title'], 'url': c['url'], 'content': t} for c, t in zip(cands, texts)], ensure_ascii=False)}\n"
         f"【核查补充材料】{json.dumps(extra_notes, ensure_ascii=False)}\n"
         '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","pillar":"板块英文key","article_html":"<b>标题</b>\\n\\n正文...","tags":["#标签1","#标签2"],"new_concepts":["新概念"],"progress_note":"20字内进展摘要"}'
     ), temp=0.5, max_tokens=32768, thinking_budget=4096)
@@ -486,7 +494,8 @@ def main() -> None:
     tech_tree = load_json(TECH_TREE_FILE, {"pillars": {}, "learned_concepts": [], "known_tags": []})
     recent_titles = [x.get("title", "") for x in history[-RECENT_DEDUP:] if x.get("title")]
 
-    candidates = collect_candidates({x["url"].strip() for x in history if x.get("url")}, recent_titles)
+    seen = {x["url"].strip() for x in history if x.get("url")} | {str(u).strip() for x in history for u in (x.get("urls") or [])}
+    candidates = collect_candidates(seen, recent_titles)
     if not candidates:
         return log.info("无新增候选，静默结束。")
 
@@ -499,50 +508,62 @@ def main() -> None:
         f"今天是 {today}。你是专注于【AI 大模型与非 LLM 流派（如世界模型/JEPA）+ 物理机器人（具身智能）】的前沿认知主编。\n"
         f"当前技术树各板块上次更新时间：{json.dumps(pillar_status, ensure_ascii=False)}。\n"
         f"近期已写标题：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
-        "请从候选列表中按优先级选出最多 3 条最近发布、最具实质技术/工程推进、且能优先补齐长期未更新板块的选题（拒绝纯融资通稿、口水新闻或过时旧文；若全部无实质进展则 skip）。\n"
-        "每条同时输出 1-2 个简短中文关键词（每个不超过 15 字）用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
+        "请从候选列表中按优先级给出最多 3 个选题方案（拒绝纯融资通稿、口水新闻、过时旧文和无实质内容的小仓库；若全部无实质进展则 skip）。\n"
+        "每个选题方案只对应一个具体、窄的技术问题（focus，30 字内，例如“MoE 推理时的 KV 缓存压缩”，不要写“本周大模型进展”这种宽题目）。"
+        "一个方案可以包含 1-4 条候选（items），可以来自不同机构，前提是它们确实在讲同一个技术问题、放在一起能把这个问题讲得更透；只有一条够好就只放一条，不要为凑数硬拼。以质量为准，优先最近发布、最具实质技术/工程推进、能补齐长期未更新板块的。\n"
+        "每个方案同时输出 1-2 个简短中文关键词（每个不超过 15 字）用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
         f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"candidates":[{"selected_url":"原样URL","target_pillar":"板块英文key","verify_queries":["词1","词2"]}]}（candidates 按优先级排序，最多 3 条）'
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"topics":[{"focus":"具体技术问题","items":["原样URL1","原样URL2"],"target_pillar":"板块英文key","verify_queries":["词1","词2"]}]}（topics 按优先级排序，最多 3 个）'
     ), temp=0.2, max_tokens=8192, thinking_budget=0)
     if screen.get("skip") is True:
         return log.info("初筛轮空: %s", screen.get("reason"))
 
-    picks = screen.get("candidates")
+    picks = screen.get("topics") or screen.get("candidates")
     if not isinstance(picks, list):
-        picks = [screen] if screen.get("selected_url") else []
-    shortlist, used = [], set()
+        picks = [screen] if screen.get("selected_url") or screen.get("items") else []
+    by_url = {x["url"]: x for x in candidates}
+    shortlist = []
     for pk in picks:
         if not isinstance(pk, dict):
             continue
-        u = str(pk.get("selected_url") or "").strip()
-        c = next((x for x in candidates if x["url"] == u), None)
-        if c and u not in used:
-            used.add(u)
-            shortlist.append((c, pk))
+        urls = pk.get("items") if isinstance(pk.get("items"), list) else [pk.get("selected_url")]
+        items, seen_u = [], set()
+        for u in urls:
+            u = str(u or "").strip()
+            if u in by_url and u not in seen_u:
+                seen_u.add(u)
+                items.append(by_url[u])
+        if items:
+            shortlist.append((items[:MAX_ITEMS_PER_TOPIC], pk))
         if len(shortlist) >= MAX_TRIES:
             break
     if not shortlist:
         return log.info("初筛未匹配到有效 URL，轮空。")
-    for i, (c, _) in enumerate(shortlist, 1):
-        log.info("初筛入围 %d: %s | %s", i, c["title"], c["url"])
+    for i, (items, pk) in enumerate(shortlist, 1):
+        log.info("初筛入围 %d: 【%s】%s", i, pk.get("focus") or "", " || ".join(f"{c['title']} | {c['url']}" for c in items))
 
-    res, cand, allowed_urls, target_pillar = None, None, set(), ""
-    for i, (cand, pick) in enumerate(shortlist, 1):
-        full_text, extra_notes = enrich_selected(cand, pick.get("verify_queries") or [])
-        log.info("候选 %d 正文 %d 字，补充材料 %d 条", i, len(full_text), len(extra_notes))
-        if len(full_text) < MIN_TEXT_CHARS and not extra_notes:
-            log.info("候选 %d 正文不足 %d 字且无补充材料，换下一条", i, MIN_TEXT_CHARS)
+    res, used_items, allowed_urls, target_pillar = None, [], set(), ""
+    for i, (items, pick) in enumerate(shortlist, 1):
+        texts, extra_notes = enrich_selected(items, pick.get("verify_queries") or [])
+        log.info("方案 %d 主材料 %d 条，正文 %s 字，补充材料 %d 条", i, len(items), "/".join(str(len(t)) for t in texts), len(extra_notes))
+        good = [(c, t) for c, t in zip(items, texts) if len(t) >= MIN_TEXT_CHARS]
+        if not good and not extra_notes:
+            log.info("方案 %d 正文均不足 %d 字且无补充材料，换下一个", i, MIN_TEXT_CHARS)
             continue
-        res = write_article(client, cand, pick, full_text, extra_notes, tech_tree, pillars)
+        if good:
+            items, texts = [c for c, _ in good], [t for _, t in good]
+        res = write_article(client, items, pick, texts, extra_notes, tech_tree, pillars)
         if res.get("skip") is True:
-            log.info("候选 %d 精写轮空: %s", i, res.get("reason"))
+            log.info("方案 %d 精写轮空: %s", i, res.get("reason"))
             res = None
             continue
-        allowed_urls = {cand["url"]} | {x["url"] for x in extra_notes if x.get("url")}
+        used_items = items
+        allowed_urls = {c["url"] for c in items} | {x["url"] for x in extra_notes if x.get("url")}
         target_pillar = resolve_pillar_key(str(pick.get("target_pillar") or ""), pillars)
         break
     if res is None:
-        return log.info("入围的 %d 条全部失败，今日轮空。", len(shortlist))
+        return log.info("入围的 %d 个方案全部失败，今日轮空。", len(shortlist))
+    cand = used_items[0]
 
     title = str(res.get("title") or "").strip()
     raw_html = re.sub(r"(?:\s*#[\w\u4e00-\u9fff]+)+\s*$", "", str(res.get("article_html") or "").strip())
@@ -565,7 +586,7 @@ def main() -> None:
     send_telegram(final_html + link)
 
     # 强制记录原始候选 URL（绝不用模型输出的 URL），确保次日去重准确
-    history.append({"date": today, "title": title, "url": cand["url"]})
+    history.append({"date": today, "title": title, "url": cand["url"], "urls": [c["url"] for c in used_items]})
     HISTORY_FILE.write_text(json.dumps(history[-MAX_HISTORY:], ensure_ascii=False, indent=2) + "\n", "utf-8")
 
     p_key = resolve_pillar_key(str(res.get("pillar") or ""), pillars, fallback=target_pillar)
