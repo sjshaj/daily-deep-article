@@ -11,8 +11,8 @@ from google.genai import types
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger(__name__)
 
-PRIMARY_MODEL = os.environ.get("PRIMARY_MODEL", "").strip() or "gemini-4-hydrogen"
-FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "").strip() or "gemini-3.8-flash"
+PRIMARY_MODEL = os.environ.get("PRIMARY_MODEL", "").strip() or "gemini-3.8-flash"
+FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "").strip() or "gemini-4-hydrogen"
 HISTORY_FILE, TECH_TREE_FILE = Path("history.json"), Path("tech_tree.json")
 MAX_HISTORY, RECENT_DEDUP, TG_LIMIT = 100, 30, 4096
 COLLECT_DEADLINE, ENRICH_DEADLINE, MAX_HTML_BYTES = 25.0, 25.0, 512 * 1024
@@ -34,7 +34,6 @@ HIGH_SIGNAL_FEEDS = [
 CHINESE_FEEDS = [
     ("量子位", "https://www.qbitai.com/feed", False),
     ("36氪", "https://www.36kr.com/feed", True),
-    ("机器之心", "https://wechat2rss.bestblogs.dev/feed/8d97af31b0de9e48da74558af128a4673d78c9a3.xml", False),
 ]
 NOISE_KEYWORDS = ("融资快讯", "限时优惠", "早报", "大会致辞", "招聘启事", "抽奖")
 TOPIC_RE = re.compile(r"(?:(?<![a-z])(?:ai|openai|llm|jepa|vla)(?![a-z])|大模型|机器人|具身|算力|芯片|传感器|灵巧手|世界模型|开源|推理|多模态)", re.I)
@@ -45,6 +44,8 @@ CHINA_RADAR_TEMPLATES = [
     "{ym} DeepSeek OR 通义千问 OR 开源大模型 架构 推理 论文",
     "{ym} 世界模型 OR 具身智能 真机训练 数据集 开源",
 ]
+
+BLOCKED_HOSTS = ("mp.weixin.qq.com",)  # 云端抓不到正文的站点，采集时直接丢弃
 
 _TAG_RE = re.compile(r"<(/?)(b|i|blockquote|a)(\s+[^>]*)?>", re.I)
 _HREF_RE = re.compile(r"""href\s*=\s*(['"])(https?://[^'"]+)\1""", re.I)
@@ -132,7 +133,16 @@ def _extract_yuanbao_items(payload: Any) -> list[dict[str, Any]]:
     for box in boxes:
         for k in ("Pages", "pages", "Results", "results", "items", "Items", "list"):
             if isinstance(box.get(k), list):
-                return [x for x in box[k] if isinstance(x, dict)]
+                out = []
+                for x in box[k]:
+                    if isinstance(x, str):  # SearchPro 的 Pages 是 JSON 字符串列表
+                        try:
+                            x = json.loads(x)
+                        except ValueError:
+                            continue
+                    if isinstance(x, dict):
+                        out.append(x)
+                return out
     return []
 
 
@@ -149,12 +159,14 @@ def fetch_yuanbao(session: requests.Session, query: str, api_key: str) -> list[d
         for it in _extract_yuanbao_items(r.json()):
             url = str(it.get("Url") or it.get("url") or it.get("Link") or it.get("link") or "").strip()
             title = clean_text(str(it.get("Title") or it.get("title") or ""), 200)
-            raw_p = str(it.get("Passage") or it.get("passage") or it.get("Summary") or it.get("summary") or it.get("Content") or it.get("content") or it.get("Snippet") or it.get("snippet") or "")
+            raw_p = str(it.get("content") or it.get("Passage") or it.get("passage") or it.get("Summary") or it.get("summary") or it.get("Content") or it.get("content") or it.get("Snippet") or it.get("snippet") or "")
             if url and title:
                 out.append({
-                    "source": f"元宝({query[:10]}..)", "title": title, "url": url, "published": "近期",
+                    "source": f"元宝({query[:10]}..)", "title": title, "url": url, "published": str(it.get("date") or "近期")[:10],
                     "summary": clean_text(raw_p, 320) or title, "raw_passage": clean_text(raw_p, 2500),
                 })
+        if not out:
+            log.warning("元宝 [%s] 返回 0 条，原始返回: %s", query, r.text[:300])
         return out
     except Exception as exc:
         log.warning("元宝 [%s] 跳过: %s", query, exc)
@@ -187,6 +199,8 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str], deadline: 
         if f in done and not f.cancelled():
             raw_count += len(f.result())
             for item in f.result():
+                if any(h in item["url"] for h in BLOCKED_HOSTS):
+                    continue
                 if item["url"] not in local_seen and not is_similar_title(item["title"], recent_bg):
                     local_seen.add(item["url"])
                     deduped.append(item)
@@ -199,7 +213,7 @@ _THINK_FALLBACK: set[str] = set()  # 不接受 thinking_budget 的模型，改�
 
 def _thinking(model: str, budget: int) -> Any:
     if model in _THINK_FALLBACK:
-        return types.ThinkingConfig(thinking_level="low" if budget <= 2048 else "medium")
+        return types.ThinkingConfig(thinking_level="minimal" if budget <= 0 else "low" if budget <= 2048 else "medium")
     return types.ThinkingConfig(thinking_budget=budget)
 
 
@@ -388,6 +402,7 @@ def write_article(client: genai.Client, cand: dict[str, str], pick: dict[str, An
         "【4 步写作结构（流畅散文体，严禁【】标签或要点列表，正文末尾不要自己加 #标签）】\n"
         "1. 开头直接标明所属技术坐标与新进展；2. 用生活/物理常识讲清以前卡在哪里；3. 用白话讲透这次到底改了什么底层做法；"
         "4. 清醒标尺（老实交代是仿真/摆拍还是真机泛化/已量产，不吹不黑）。\n"
+        "【文风硬约束】禁用任何比喻和修辞（不许写“像……一样”，不许把技术比作手术刀、办事员之类的物件或人）；禁用“不是/没有……而是……”这类转折句；禁用对偶、排比；禁用“然而、与此同时、值得注意的是、说白了、总而言之”等过渡套话；结尾不许抒情、升华或喊口号，事实讲完就停。只用平实陈述句讲事实、工程原理和真实边界。\n"
         "【事实与链接红线】只引用材料里真实出现的数字/时间/主体，正文里的 <a href=\"真实URL\">自然锚文本</a> 只能使用下方材料中出现过的真实 URL，绝不编造链接；仅用 <b> <i> <a href> <blockquote>。\n"
         f"【主材料】{json.dumps({'source': cand['source'], 'title': cand['title'], 'url': cand['url'], 'content': full_text}, ensure_ascii=False)}\n"
         f"【核查补充材料】{json.dumps(extra_notes, ensure_ascii=False)}\n"
@@ -423,10 +438,10 @@ def main() -> None:
         f"当前技术树各板块上次更新时间：{json.dumps(pillar_status, ensure_ascii=False)}。\n"
         f"近期已写标题：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
         "请从候选列表中按优先级选出最多 3 条最近发布、最具实质技术/工程推进、且能优先补齐长期未更新板块的选题（拒绝纯融资通稿、口水新闻或过时旧文；若全部无实质进展则 skip）。\n"
-        "每条同时输出 1-2 个用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
+        "每条同时输出 1-2 个简短中文关键词（每个不超过 15 字）用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
         f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
         '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"candidates":[{"selected_url":"原样URL","target_pillar":"板块英文key","verify_queries":["词1","词2"]}]}（candidates 按优先级排序，最多 3 条）'
-    ), temp=0.2, max_tokens=16384, thinking_budget=1024)
+    ), temp=0.2, max_tokens=8192, thinking_budget=0)
     if screen.get("skip") is True:
         return log.info("初筛轮空: %s", screen.get("reason"))
 
