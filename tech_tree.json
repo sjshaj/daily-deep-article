@@ -42,8 +42,8 @@
     },
     "robotics_hardware_deployment": {
       "name": "感知、灵巧手与量产硬件",
-      "last_updated": null,
-      "last_summary": "",
+      "last_updated": "2026-12-15",
+      "last_summary": "宇树开源G1上下肢解耦全身遥操作系统",
       "default_tags": [
         "#灵巧手",
         "#感知与触觉",
@@ -51,7 +51,9 @@
       ]
     }
   },
-  "learned_concepts": [],
+  "learned_concepts": [
+    "UnifoLM-WBT"
+  ],
   "known_tags": [
     "#LLM架构",
     "#推理与长思考",
