@@ -2,33 +2,53 @@
   "pillars": {
     "llm_reasoning": {
       "name": "LLM 与推理演进",
-      "last_updated": null,
-      "last_summary": "",
-      "default_tags": ["#LLM架构", "#推理与长思考"]
+      "last_updated": "2026-12-15",
+      "last_summary": "DeepSeek发布V4.1-Flash，增强并行工具调用与长程Agent",
+      "default_tags": [
+        "#LLM架构",
+        "#推理与长思考"
+      ]
     },
     "non_llm_world_models": {
       "name": "非 LLM 与世界模型流派",
       "last_updated": null,
       "last_summary": "",
-      "default_tags": ["#世界模型", "#JEPA", "#非自回归架构"]
+      "default_tags": [
+        "#世界模型",
+        "#JEPA",
+        "#非自回归架构"
+      ]
     },
     "efficiency_interpretability": {
       "name": "算力、数据与模型原理",
       "last_updated": null,
       "last_summary": "",
-      "default_tags": ["#合成数据", "#端侧推理", "#可解释性"]
+      "default_tags": [
+        "#合成数据",
+        "#端侧推理",
+        "#可解释性"
+      ]
     },
     "embodied_brain_control": {
       "name": "具身大脑与运动控制",
       "last_updated": null,
       "last_summary": "",
-      "default_tags": ["#具身大脑", "#VLA", "#Sim2Real", "#运动控制"]
+      "default_tags": [
+        "#具身大脑",
+        "#VLA",
+        "#Sim2Real",
+        "#运动控制"
+      ]
     },
     "robotics_hardware_deployment": {
       "name": "感知、灵巧手与量产硬件",
       "last_updated": null,
       "last_summary": "",
-      "default_tags": ["#灵巧手", "#感知与触觉", "#硬件与量产"]
+      "default_tags": [
+        "#灵巧手",
+        "#感知与触觉",
+        "#硬件与量产"
+      ]
     }
   },
   "learned_concepts": [],
