@@ -2,8 +2,8 @@
   "pillars": {
     "llm_reasoning": {
       "name": "LLM 与推理演进",
-      "last_updated": "2026-12-15",
-      "last_summary": "DeepSeek发布V4.1-Flash，增强并行工具调用与长程Agent",
+      "last_updated": "2026-12-16",
+      "last_summary": "GPT-6.3强化闭环验证，但开放任务幻觉率升至64%",
       "default_tags": [
         "#LLM架构",
         "#推理与长思考"

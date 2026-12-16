@@ -19,5 +19,14 @@
     "urls": [
       "https://huggingface.co/blog/MultiverseComputingCAI/ash-on-a-real-robot-arm"
     ]
+  },
+  {
+    "date": "2026-12-16",
+    "title": "GPT-6.3 Astra的推理闭环与无验证器幻觉短板",
+    "url": "https://openai.com/index/introducing-gpt-6-3-astra",
+    "urls": [
+      "https://openai.com/index/introducing-gpt-6-3-astra",
+      "https://aob.cc/items/gpt-6-3-astra-deep-review-20261212"
+    ]
   }
 ]
