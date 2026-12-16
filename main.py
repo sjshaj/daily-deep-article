@@ -44,6 +44,13 @@ TOPIC_RE = re.compile(r"(?:(?<![a-z])(?:ai|openai|llm|jepa|vla)(?![a-z])|大模�
 
 
 BLOCKED_HOSTS = ("mp.weixin.qq.com",)  # 云端抓不到正文的站点，采集时直接丢弃
+# 客户案例、企业落地宣传与商业合作通稿：所有 RSS 源在采集层直接丢弃（先过滤再计数）
+BLOCKED_PATH_PARTS = ("/business/", "/customers/", "/case-studies/", "/customer-stories/")
+
+
+def is_promo_link(link: str) -> bool:
+    low = (link or "").lower()
+    return any(p in low for p in BLOCKED_PATH_PARTS)
 
 _TAG_RE = re.compile(r"<(/?)(b|i|blockquote|a)(\s+[^>]*)?>", re.I)
 _HREF_RE = re.compile(r"""href\s*=\s*(['"])(https?://[^'"]+)\1""", re.I)
@@ -104,7 +111,7 @@ def fetch_rss(session: requests.Session, name: str, url: str, filter_noise: bool
         out = []
         for e in (getattr(feedparser.parse(r.content), "entries", []) or []):
             link, title = (e.get("link") or "").strip(), clean_text(e.get("title") or "", 200)
-            if not link or not title or (filter_noise and any(k in title for k in NOISE_KEYWORDS)):
+            if not link or not title or is_promo_link(link) or (filter_noise and any(k in title for k in NOISE_KEYWORDS)):
                 continue
             raw_sum = e.get("summary") or e.get("description") or ""
             summary = clean_text(raw_sum, 320) or title
@@ -509,6 +516,7 @@ def main() -> None:
         f"当前技术树各板块上次更新时间：{json.dumps(pillar_status, ensure_ascii=False)}。\n"
         f"近期已写标题：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
         "请从候选列表中按优先级给出最多 3 个选题方案（拒绝纯融资通稿、口水新闻、过时旧文和无实质内容的小仓库；若全部无实质进展则 skip）。\n"
+        "硬性规则：直接剔除所有客户案例、企业落地宣传和合作通稿（包括某公司用某模型提效、某企业接入/部署、战略合作、产品商业化推广等），无论来自哪家机构都不得入选；只保留三类：新模型发布、底层架构/算法突破、真机工程进展。\n"
         "每个选题方案只对应一个具体、窄的技术问题（focus，30 字内，例如“MoE 推理时的 KV 缓存压缩”，不要写“本周大模型进展”这种宽题目）。"
         "一个方案可以包含 1-4 条候选（items），可以来自不同机构，前提是它们确实在讲同一个技术问题、放在一起能把这个问题讲得更透；只有一条够好就只放一条，不要为凑数硬拼。以质量为准，优先最近发布、最具实质技术/工程推进、能补齐长期未更新板块的。\n"
         "每个方案同时输出 1-2 个简短中文关键词（每个不超过 15 字）用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
