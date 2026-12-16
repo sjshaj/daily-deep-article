@@ -50,6 +50,7 @@ jobs:
           TZ_OFFSET_HOURS: "8"
           PRIMARY_MODEL: ${{ vars.PRIMARY_MODEL }}
           FALLBACK_MODEL: ${{ vars.FALLBACK_MODEL }}
+          TG_DEFER_FILE: ${{ runner.temp }}/tg_pending.json
         run: |
           git pull --ff-only origin "${{ github.ref_name }}" || true
           python main.py
@@ -65,4 +66,19 @@ jobs:
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git commit -m "chore: daily post $(date -u +%F) [skip ci]"
             git push
+          fi
+
+      # 网站推送后，轮询 github.io 原站直到 200（不碰 guji.dpdns.org，避免 Cloudflare 缓存 404），再等 2 秒发 Telegram
+      - name: Send Telegram after Pages deploy
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TZ_OFFSET_HOURS: "8"
+        run: |
+          F="${{ runner.temp }}/tg_pending.json"
+          if [ -f "$F" ]; then
+            python main.py --send-pending "$F"
+          else
+            echo "No pending Telegram message."
           fi
