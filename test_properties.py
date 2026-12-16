@@ -120,6 +120,18 @@ class CognitiveEngineTests(unittest.TestCase):
             main.main()
             mock_collect.assert_not_called()
 
+class TestPromoLinkFilter(unittest.TestCase):
+    def test_blocked_paths(self):
+        for u in ("https://openai.com/business/customer-stories/meesho-code-review-codex",
+                  "https://x.com/customers/acme", "https://a.ai/case-studies/x",
+                  "https://b.ai/customer-stories/y", "https://C.ai/Business/z"):
+            self.assertTrue(main.is_promo_link(u), u)
+
+    def test_allowed(self):
+        for u in ("https://openai.com/index/introducing-gpt-6-3-astra",
+                  "https://huggingface.co/blog/x", "https://arxiv.org/abs/2612.1"):
+            self.assertFalse(main.is_promo_link(u), u)
+
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    unittest.main()
