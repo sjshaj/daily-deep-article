@@ -175,5 +175,73 @@ class TestEvalRadar(unittest.TestCase):
         self.assertTrue(all(k is None for t, k in kinds.items() if "GPT-6.3" not in t))
 
 
+class TestRound2Fixes(unittest.TestCase):
+    def test_space_after_link_removed(self):
+        out = main._sanitize_once('据<a href="https://a.com/x">综合评测</a> 显示，见 <a href="https://a.com/y">这里</a>。', {"https://a.com/x", "https://a.com/y"})
+        self.assertIn("</a>显示", out)
+        self.assertIn('见<a href="https://a.com/y">', out)
+        out2 = main._sanitize_once('<a href="https://a.com/x">Vals AI</a> benchmark', {"https://a.com/x"})
+        self.assertIn("</a> benchmark", out2)
+
+    def test_radar_query_no_or(self):
+        qs = []
+        with patch.object(main, "fetch_yuanbao", side_effect=lambda s, q, k: qs.append(q) or []):
+            main.fetch_eval_radar(None, "GPT-6.3 Astra", "k")
+        self.assertEqual(qs, ["GPT-6.3 Astra 实测 盲测 翻车 基准测试"])
+        self.assertNotIn(" OR ", qs[0])
+
+    def test_prompt_no_tech_coordinate(self):
+        src = Path(main.__file__).read_text("utf-8")
+        self.assertNotIn("标明所属技术坐标", src)
+        self.assertIn("未公布样本数", src)
+
+    def test_gemini_overload_full_round_retry(self):
+        calls = []
+
+        def fake_round(*a, **k):
+            calls.append(1)
+            if len(calls) == 1:
+                raise main._AllOverloaded(RuntimeError("503 UNAVAILABLE"))
+            return {"ok": True}
+        with patch.object(main, "_call_gemini_round", side_effect=fake_round), patch.object(main.time, "sleep") as sl:
+            self.assertEqual(main.call_gemini_json(None, "p"), {"ok": True})
+        self.assertEqual(len(calls), 2)
+        sl.assert_called_once_with(main.OVERLOAD_ROUND_WAIT)
+
+    def test_gemini_overload_twice_raises(self):
+        with patch.object(main, "_call_gemini_round", side_effect=main._AllOverloaded(RuntimeError("503"))), patch.object(main.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                main.call_gemini_json(None, "p")
+
+    def test_send_pending_polls_origin_only(self):
+        import tempfile
+        urls, sent = [], []
+
+        class R:
+            def __init__(self, c): self.status_code = c
+        codes = iter([404, 200])
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "tg.json"
+            f.write_text(json.dumps({"html": "正文", "link": "\n\n网页版", "check_url": "https://sjshaj.github.io/daily-deep-article/p/x.html"}), "utf-8")
+            with patch.object(main.requests, "get", side_effect=lambda u, **k: urls.append(u) or R(next(codes))), \
+                 patch.object(main.time, "sleep"), patch.object(main, "send_telegram", side_effect=sent.append):
+                main.send_pending(str(f))
+            self.assertFalse(f.exists())
+        self.assertEqual(len(urls), 2)
+        self.assertTrue(all("github.io" in u and "guji" not in u for u in urls))
+        self.assertEqual(sent, ["正文\n\n网页版"])
+
+    def test_send_pending_timeout_drops_link(self):
+        import tempfile
+        sent = []
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "tg.json"
+            f.write_text(json.dumps({"html": "正文", "link": "\n\n网页版", "check_url": "https://sjshaj.github.io/x"}), "utf-8")
+            with patch.object(main, "wait_for_pages", return_value=False), patch.object(main.time, "sleep"), \
+                 patch.object(main, "send_telegram", side_effect=sent.append):
+                main.send_pending(str(f))
+        self.assertEqual(sent, ["正文"])
+
+
 if __name__ == "__main__":
     unittest.main()
