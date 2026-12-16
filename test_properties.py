@@ -133,5 +133,47 @@ class TestPromoLinkFilter(unittest.TestCase):
             self.assertFalse(main.is_promo_link(u), u)
 
 
+class TestEvalRadar(unittest.TestCase):
+    def test_extract_model_name(self):
+        self.assertEqual(main.extract_model_name("Introducing GPT\u20116.3 Astra"), "GPT-6.3 Astra")
+        self.assertEqual(main.extract_model_name("给 Agent 装上多线程大脑：DeepSeek-V4.1-Flash 的实战升级"), "DeepSeek-V4.1-Flash")
+        self.assertEqual(main.extract_model_name("Claude Opus 5.5 refused"), "Claude Opus 5.5")
+        self.assertEqual(main.extract_model_name("Qwen 新模型 Qwen3.5-Coder-32B"), "Qwen3.5-Coder-32B")
+        self.assertEqual(main.extract_model_name("宇树开源 G1 解耦全身遥操作框架"), "")
+        self.assertEqual(main.extract_model_name("ChatGPT Wallet"), "")
+
+    def test_pick_radar_model_window(self):
+        cands = [
+            {"title": "Introducing GPT-6.3 Astra", "published": "2026-12-11"},
+            {"title": "Introducing GPT-6.0 Old", "published": "2026-11-01"},
+            {"title": "宇树新仓库", "published": "2026-12-15"},
+        ]
+        self.assertEqual(main.pick_radar_model(cands, [], today="2026-12-16"), "GPT-6.3 Astra")
+        self.assertEqual(main.pick_radar_model(cands[1:], ["DeepSeek-V4.1-Flash 实战"], today="2026-12-16"), "DeepSeek-V4.1-Flash")
+        self.assertEqual(main.pick_radar_model(cands[1:], ["机械臂"], today="2026-12-16"), "")
+        mixed = [{"title": "How Gemini 4 is helping scientists", "published": "2026-12-15"},
+                 {"title": "nvidia 新模型 Qwen4-35B-A3B-NVFP4", "published": "2026-12-14"},
+                 {"title": "Introducing GPT-6.3 Astra", "published": "2026-12-11"}]
+        self.assertEqual(main.pick_radar_model(mixed, [], today="2026-12-16"), "GPT-6.3 Astra")
+        self.assertEqual(main.pick_radar_model(mixed[:2], [], today="2026-12-16"), "Qwen4-35B-A3B")
+        self.assertEqual(main.clean_model_name("DeepSeek-V4.1-Flash-1214"), "DeepSeek-V4.1-Flash")
+
+    def test_enrich_eval_query_marked(self):
+        calls = []
+
+        def fake_yb(session, q, key):
+            calls.append(q)
+            return [{"source": "元宝", "title": q, "url": f"https://e.com/{len(calls)}", "summary": "s", "raw_passage": "s"}]
+        with patch.dict(main.os.environ, {"YUANBAO_API_KEY": "k"}), \
+             patch.object(main, "fetch_yuanbao", side_effect=fake_yb), \
+             patch.object(main, "fetch_full_text", return_value="x" * 500):
+            texts, extra = main.enrich_selected([{"url": "https://a.com", "title": "t"}], ["核查词"], model_name="GPT-6.3 Astra")
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(any("GPT-6.3 Astra" in q and "实测" in q for q in calls))
+        kinds = {x["title"]: x.get("kind") for x in extra}
+        self.assertEqual([k for t, k in kinds.items() if "GPT-6.3" in t], [main.EVAL_KIND])
+        self.assertTrue(all(k is None for t, k in kinds.items() if "GPT-6.3" not in t))
+
+
 if __name__ == "__main__":
     unittest.main()
