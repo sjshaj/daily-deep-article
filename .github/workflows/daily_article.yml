@@ -1,9 +1,7 @@
 name: Daily AI & Robotics Cognitive Push
 
 on:
-  schedule:
-    # 若已启用 Cloudflare 准点触发，可注释掉下面这两行 schedule，只保留单一触发源
-    - cron: "23 1 * * *"
+  # 定时只由 Cloudflare Worker 触发（2026-12-16 起移除 GitHub cron）
   workflow_dispatch:
     inputs:
       force:
