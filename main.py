@@ -1,4 +1,4 @@
-import html, json, logging, os, re, time
+import html, json, logging, os, re, sys, time
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -293,7 +293,7 @@ def pick_radar_model(cands: list[dict[str, str]], recent_titles: list[str], toda
 
 
 def fetch_eval_radar(session: requests.Session, model: str, api_key: str) -> list[dict[str, str]]:
-    items = fetch_yuanbao(session, f"{model} 实测 OR 盲测 OR 翻车 OR 基准测试", api_key)[:RADAR_LIMIT]
+    items = fetch_yuanbao(session, f"{model} 实测 盲测 翻车 基准测试", api_key)[:RADAR_LIMIT]
     for it in items:
         it["source"] = f"{RADAR_SOURCE}·{model}"
         it["kind"] = EVAL_KIND
@@ -349,8 +349,35 @@ def _thinking(model: str, budget: int) -> Any:
     return types.ThinkingConfig(thinking_budget=budget)
 
 
+OVERLOAD_ROUND_WAIT = 120.0  # 主备都 503/429 时，等 2 分钟再整轮重试一次
+
+
+def _is_overload(msg: str) -> bool:
+    return "503" in msg or "UNAVAILABLE" in msg or "429" in msg
+
+
 def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_tokens: int = 16384, thinking_budget: int = 1024) -> dict[str, Any]:
     last_err: Exception | None = None
+    for round_no in range(2):
+        try:
+            return _call_gemini_round(client, prompt, temp, max_tokens, thinking_budget)
+        except _AllOverloaded as exc:
+            last_err = exc.last
+            if round_no == 0:
+                log.warning("主备模型均过载，%.0fs 后整轮重试一次", OVERLOAD_ROUND_WAIT)
+                time.sleep(OVERLOAD_ROUND_WAIT)
+    raise RuntimeError(f"主备模型均失败（已整轮重试）: {last_err}")
+
+
+class _AllOverloaded(Exception):
+    def __init__(self, last: Exception | None):
+        super().__init__(str(last))
+        self.last = last
+
+
+def _call_gemini_round(client: genai.Client, prompt: str, temp: float, max_tokens: int, thinking_budget: int) -> dict[str, Any]:
+    last_err: Exception | None = None
+    all_overloaded = True
     for model in (PRIMARY_MODEL, FALLBACK_MODEL):
         attempt, overloaded = 0, 0
         while attempt < 2:
@@ -379,11 +406,14 @@ def call_gemini_json(client: genai.Client, prompt: str, temp: float = 0.3, max_t
                 log.warning("模型 %s 第 %d 次失败: %s", model, attempt + 1, exc)
                 last_err = exc
                 attempt += 1
-                if "503" in msg or "UNAVAILABLE" in msg or "429" in msg:
+                if _is_overload(msg):
                     overloaded += 1
                     time.sleep(5.0 * (3 ** (overloaded - 1)))  # 5s, 15s
                 else:
+                    all_overloaded = False
                     time.sleep(2.0)
+    if all_overloaded:
+        raise _AllOverloaded(last_err)
     raise RuntimeError(f"主备模型均失败: {last_err}")
 
 
@@ -485,7 +515,11 @@ def _sanitize_once(raw_html: str, allowed_urls: set[str] | None = None) -> str:
         out.append(html.escape(html.unescape(text[pos:]), quote=False))
     while stack:
         out.append(f"</{stack.pop()}>")
-    return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()
+    joined = "".join(out)
+    # 去掉链接与中文之间多余的空格（“评测</a> 显示” → “评测</a>显示”）
+    joined = re.sub(r"</a>[ \t\u3000]+(?=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])", "</a>", joined)
+    joined = re.sub(r"(?<=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])[ \t\u3000]+<a ", "<a ", joined)
+    return re.sub(r"\n{3,}", "\n\n", joined).strip()
 
 
 def sanitize_telegram_html(raw_html: str, max_len: int = TG_LIMIT, allowed_urls: set[str] | None = None) -> str:
@@ -560,10 +594,10 @@ def write_article(client: genai.Client, cands: list[dict[str, str]], pick: dict[
         f"【读者已懂概念（遇到直接跳过入门科普，往深讲）】{json.dumps(learned, ensure_ascii=False)}\n"
         f"【已有标准 #标签 字典（务必优先复用，新公司/概念才新增，禁空格与短横线）】{json.dumps(known_tags, ensure_ascii=False)}\n"
         "【4 步写作结构（流畅散文体，严禁【】标签或要点列表，正文末尾不要自己加 #标签）】\n"
-        "1. 开头直接标明所属技术坐标与新进展；2. 用生活/物理常识讲清以前卡在哪里；3. 用白话讲透这次到底改了什么底层做法；"
+        "1. 第一句直接说清这是谁的什么新进展、解决什么问题（禁止出现“技术坐标”四个字，禁止“这项进展位于……”之类的定位套话）；2. 用生活/物理常识讲清以前卡在哪里；3. 用白话讲透这次到底改了什么底层做法；"
         "4. 清醒标尺（老实交代是仿真/摆拍还是真机泛化/已量产，不吹不黑）。\n"
         "【文风硬约束】禁用任何比喻和修辞（不许写“像……一样”，不许把技术比作手术刀、办事员之类的物件或人）；禁用“不是/没有……而是……”这类转折句；禁用对偶、排比；禁用“然而、与此同时、值得注意的是、说白了、总而言之”等过渡套话；结尾不许抒情、升华或喊口号，事实讲完就停。只用平实陈述句讲事实、工程原理和真实边界。\n"
-        "【第三方实测（标注 kind=第三方实测 的材料）】写新模型时，用它们做清醒标尺：正文里必须明确写出是谁测的（机构、作者或账号名）、测了多少样本或题目、怎么测的；材料里没有测试者或样本数的实测不得写成结论，只能不写；来自社交平台的要写明是社交平台上的个人/机构测试，不能写成官方结果。\n"
+        "【第三方实测（标注 kind=第三方实测 的材料）】写新模型时，用它们做清醒标尺：正文里必须明确写出是谁测的（机构、作者或账号名）、测了多少样本或题目、怎么测的；材料来自评测汇总站时，必须写出原始测试机构或作者，不得写成“第三方实测机构”之类的泛称，找不到原始测试者就不引用；材料没有写样本数的，正文写明“未公布样本数”；来自社交平台的要写明是社交平台上的个人/机构测试，不能写成官方结果。\n"
         "【事实与链接红线】只引用材料里真实出现的数字/时间/主体，正文里的 <a href=\"真实URL\">自然锚文本</a> 只能使用下方材料中出现过的真实 URL，绝不编造链接；仅用 <b> <i> <a href> <blockquote>。\n"
         f"【主材料（{len(cands)} 条）】{json.dumps([{'source': c['source'], 'title': c['title'], 'url': c['url'], 'kind': c.get('kind', '官方'), 'content': t} for c, t in zip(cands, texts)], ensure_ascii=False)}\n"
         f"【核查补充材料】{json.dumps(extra_notes, ensure_ascii=False)}\n"
@@ -672,16 +706,23 @@ def main() -> None:
     final_html = sanitize_telegram_html(f"{raw_html}\n\n{' '.join(tags)}" if tags else raw_html, max_len=TG_LIMIT - 150, allowed_urls=allowed_urls)
 
     # 先发网站（与旧版一致），失败不影响 Telegram
-    link = ""
+    link, check_url = "", ""
     try:
         import site_builder
         now = datetime.now(LOCAL_TZ)
         slug = site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": title,
                                      "source_url": cand["url"], "html": final_html, "tags": tags})
         link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">网页版</a>'
+        check_url = f"{PAGES_ORIGIN}p/{slug}.html"
     except Exception as exc:
         log.warning("网站生成失败: %s", exc)
-    send_telegram(final_html + link)
+    defer_file = os.environ.get("TG_DEFER_FILE", "").strip()
+    if defer_file:
+        # 网站要等 workflow 推送 docs 后 Pages 才部署；先把消息存起来，部署完成（github.io 返回 200）后再发
+        Path(defer_file).write_text(json.dumps({"html": final_html, "link": link, "check_url": check_url}, ensure_ascii=False), "utf-8")
+        log.info("Telegram 消息已暂存，等待网站部署后发送: %s", check_url or "（无网页版）")
+    else:
+        send_telegram(final_html + link)
 
     # 强制记录原始候选 URL（绝不用模型输出的 URL），确保次日去重准确
     history.append({"date": today, "title": title, "url": cand["url"], "urls": [c["url"] for c in used_items]})
@@ -703,5 +744,46 @@ def main() -> None:
     log.info("推送成功，已更新 history.json 与 tech_tree.json。")
 
 
+PAGES_ORIGIN = os.environ.get("PAGES_ORIGIN", "https://sjshaj.github.io/daily-deep-article/")
+PAGES_WAIT, PAGES_POLL, PAGES_SETTLE = 600.0, 10.0, 2.0
+
+
+def wait_for_pages(url: str, max_wait: float = PAGES_WAIT, poll: float = PAGES_POLL) -> bool:
+    """只轮询 github.io 原站，绝不请求 guji.dpdns.org，避免自己触发 Cloudflare 把 404 缓存下来。"""
+    deadline = time.time() + max_wait
+    while True:
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=(5.0, 10.0), params={"_": str(int(time.time()))})
+            if r.status_code == 200:
+                return True
+            log.info("网站未就绪（%d），%.0fs 后重试: %s", r.status_code, poll, url)
+        except Exception as exc:
+            log.info("网站检查失败（%s），%.0fs 后重试", exc, poll)
+        if time.time() + poll > deadline:
+            return False
+        time.sleep(poll)
+
+
+def send_pending(path: str) -> None:
+    p = Path(path)
+    if not p.exists():
+        return log.info("没有暂存的 Telegram 消息，跳过。")
+    data = json.loads(p.read_text("utf-8"))
+    html_text, link, check_url = data.get("html", ""), data.get("link", ""), data.get("check_url", "")
+    if check_url:
+        if wait_for_pages(check_url):
+            log.info("网站已就绪（200）: %s，%.0fs 后发送 Telegram", check_url, PAGES_SETTLE)
+            time.sleep(PAGES_SETTLE)
+        else:
+            log.warning("等待 %.0fs 网站仍未就绪，本次 Telegram 不带网页版链接，避免 404 被缓存", PAGES_WAIT)
+            link = ""
+    send_telegram(html_text + link)
+    p.unlink(missing_ok=True)
+    log.info("Telegram 已发送。")
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) >= 3 and sys.argv[1] == "--send-pending":
+        send_pending(sys.argv[2])
+    else:
+        main()
