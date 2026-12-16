@@ -235,8 +235,73 @@ def fetch_yuanbao(session: requests.Session, query: str, api_key: str) -> list[d
         return []
 
 
+RADAR_WINDOW_DAYS, RADAR_LIMIT, RADAR_SOURCE = 7, 5, "第三方实测雷达(元宝)"
+EVAL_KIND = "第三方实测"
+_MODEL_RE = re.compile(
+    r"(?<![A-Za-z])(?:GPT|Gemini|Claude|DeepSeek|Qwen|GLM|Kimi|MiniMax|Llama|Mistral|Grok|Step|Seed|Doubao|o\d)"
+    r"(?:[-\s]?(?:[A-Za-z]*\d[\w.]*|Opus|Sonnet|Haiku|Astra|Sol|Terra|Neon|Pro|Flash|Ultra|Max|Mini|Turbo|Coder|VL|R\d))*",
+)
+
+
+def extract_model_name(text: str) -> str:
+    """从标题中抽出带版本号的模型名（如 GPT-6.3 Astra、DeepSeek-V4.1-Flash）；无版本号的品牌名不算。"""
+    t = re.sub(r"[\u2010-\u2015\u2212]", "-", text or "")
+    for m in _MODEL_RE.finditer(t):
+        name = m.group(0).strip(" -.")
+        if re.search(r"\d", name) and len(name) >= 4:
+            return name
+    return ""
+
+
+_RELEASE_RE = re.compile(r"\b(?:Introducing|Announcing|Meet|Release[sd]?|Launch(?:es|ed)?)\b|发布|推出|开源", re.I)
+_QUANT_SUFFIX_RE = re.compile(r"(?:-(?:FP8|FP4|NVFP4|INT4|INT8|AWQ|GPTQ|GGUF|MLX|Instruct|Base|Chat|\d{4}))+$", re.I)
+
+
+def clean_model_name(name: str) -> str:
+    """去掉量化/指令版/日期后缀，便于搜第三方实测（Qwen4-35B-A3B-FP8 → Qwen4-35B-A3B）。"""
+    return _QUANT_SUFFIX_RE.sub("", name).strip(" -.") or name
+
+
+def pick_radar_model(cands: list[dict[str, str]], recent_titles: list[str], today: str = "") -> str:
+    """优先最近 7 天内官方候选里的新模型名，其次 history 最近几条标题里的模型名。"""
+    today_d = datetime.fromisoformat(today).date() if today else datetime.now(LOCAL_TZ).date()
+    fresh = []
+    for c in cands:
+        try:
+            d = datetime.fromisoformat(str(c.get("published") or "")[:10]).date()
+        except ValueError:
+            continue
+        if 0 <= (today_d - d).days <= RADAR_WINDOW_DAYS:
+            fresh.append((d, c))
+    # 发布类标题优先（Introducing/发布 等），其次组织新模型/新仓库，最后其他官方文章；同级按日期新→旧
+    def rank(c: dict[str, str]) -> int:
+        t = c.get("title", "")
+        if _RELEASE_RE.search(t):
+            return 0
+        if " 新模型 " in t or " 新仓库 " in t:
+            return 1
+        return 2
+    for _, c in sorted(fresh, key=lambda x: (-rank(x[1]), x[0]), reverse=True):
+        name = extract_model_name(c.get("title", ""))
+        if name:
+            return clean_model_name(name)
+    for t in reversed(recent_titles[-5:]):
+        name = extract_model_name(t)
+        if name:
+            return clean_model_name(name)
+    return ""
+
+
+def fetch_eval_radar(session: requests.Session, model: str, api_key: str) -> list[dict[str, str]]:
+    items = fetch_yuanbao(session, f"{model} 实测 OR 盲测 OR 翻车 OR 基准测试", api_key)[:RADAR_LIMIT]
+    for it in items:
+        it["source"] = f"{RADAR_SOURCE}·{model}"
+        it["kind"] = EVAL_KIND
+    return items
+
+
 def collect_candidates(seen_urls: set[str], recent_titles: list[str], deadline: float = COLLECT_DEADLINE) -> list[dict[str, str]]:
-    # 候选只来自官方博客/论文 RSS 与 GitHub、HF 组织；元宝只用于写作阶段核查
+    # 订阅源只有官方博客/论文 RSS 与 GitHub、HF 组织；另按需补 1 条元宝第三方实测雷达（不订阅任何第三方源）
     recent_bg = [_bigrams(t) for t in recent_titles]
     jobs = ([(n, fetch_rss, (n, u, False, False)) for n, u in HIGH_SIGNAL_FEEDS]
             + [(f"GitHub {o}", fetch_github_org, (o,)) for o in GITHUB_ORGS]
@@ -252,16 +317,25 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str], deadline: 
             log.warning("采集超时（%.0fs）未完成的源: %s", deadline, "、".join(n for n, f in zip(names, futs) if f in not_done))
         pool.shutdown(wait=False)
 
+        batches = [f.result() for f in futs if f in done and not f.cancelled()]
+        radar_model = pick_radar_model([x for b in batches for x in b], recent_titles)
+        yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
+        if radar_model and yb_key:
+            radar = fetch_eval_radar(session, radar_model, yb_key)
+            log.info("第三方实测雷达：模型 %s，返回 %d 条", radar_model, len(radar))
+            batches.append(radar)
+        else:
+            log.info("第三方实测雷达：未找到近 %d 天的模型名或无元宝 key，跳过", RADAR_WINDOW_DAYS)
+
     deduped, local_seen, raw_count = [], set(seen_urls), 0
-    for f in futs:
-        if f in done and not f.cancelled():
-            raw_count += len(f.result())
-            for item in f.result():
-                if any(h in item["url"] for h in BLOCKED_HOSTS):
-                    continue
-                if item["url"] not in local_seen and not is_similar_title(item["title"], recent_bg):
-                    local_seen.add(item["url"])
-                    deduped.append(item)
+    for batch in batches:
+        raw_count += len(batch)
+        for item in batch:
+            if any(h in item["url"] for h in BLOCKED_HOSTS) or is_promo_link(item["url"]):
+                continue
+            if item["url"] not in local_seen and not is_similar_title(item["title"], recent_bg):
+                local_seen.add(item["url"])
+                deduped.append(item)
     log.info("候选：原始 %d 条 -> 去重后 %d 条", raw_count, len(deduped))
     return deduped
 
@@ -347,10 +421,15 @@ def fetch_full_text(session: requests.Session, cand: dict[str, str]) -> str:
     return fb[:6000]
 
 
-def enrich_selected(cands: list[dict[str, str]], verify_queries: list[str], deadline: float = ENRICH_DEADLINE) -> tuple[list[str], list[dict[str, str]]]:
-    """同一选题下的多条主材料并行抓正文，外加元宝核查。每条正文按总预算均分（至少 2500 字）。"""
+def enrich_selected(cands: list[dict[str, str]], verify_queries: list[str], deadline: float = ENRICH_DEADLINE, model_name: str = "") -> tuple[list[str], list[dict[str, str]]]:
+    """同一选题下的多条主材料并行抓正文，外加元宝核查。每条正文按总预算均分（至少 2500 字）。
+    写新模型时额外搜一条该模型的第三方实测，作为“清醒标尺”材料。"""
     yb_key = os.environ.get("YUANBAO_API_KEY", "").strip()
     queries = [q.strip() for q in verify_queries if isinstance(q, str) and q.strip()][:2]
+    model_name = (model_name or "").strip()
+    eval_q = f"{model_name} 第三方实测 样本 基准测试" if model_name else ""
+    if eval_q:
+        queries.append(eval_q)
     per_item = max(2500, TOTAL_TEXT_BUDGET // max(len(cands), 1))
     pool = ThreadPoolExecutor(max_workers=len(cands) + len(queries))
     with requests.Session() as session:
@@ -366,9 +445,13 @@ def enrich_selected(cands: list[dict[str, str]], verify_queries: list[str], dead
         t = f.result() if f in done and not f.cancelled() else (c.get("raw_passage") or c.get("summary") or "")
         texts.append(t[:per_item])
     extra: list[dict[str, str]] = []
-    for f in yb_futs:
+    for q, f in zip(queries, yb_futs):
         if f in done and not f.cancelled():
-            extra.extend(f.result()[:3])
+            got = f.result()[:3]
+            if q == eval_q:
+                for x in got:
+                    x["kind"] = EVAL_KIND
+            extra.extend(got)
     return texts, extra
 
 
@@ -480,8 +563,9 @@ def write_article(client: genai.Client, cands: list[dict[str, str]], pick: dict[
         "1. 开头直接标明所属技术坐标与新进展；2. 用生活/物理常识讲清以前卡在哪里；3. 用白话讲透这次到底改了什么底层做法；"
         "4. 清醒标尺（老实交代是仿真/摆拍还是真机泛化/已量产，不吹不黑）。\n"
         "【文风硬约束】禁用任何比喻和修辞（不许写“像……一样”，不许把技术比作手术刀、办事员之类的物件或人）；禁用“不是/没有……而是……”这类转折句；禁用对偶、排比；禁用“然而、与此同时、值得注意的是、说白了、总而言之”等过渡套话；结尾不许抒情、升华或喊口号，事实讲完就停。只用平实陈述句讲事实、工程原理和真实边界。\n"
+        "【第三方实测（标注 kind=第三方实测 的材料）】写新模型时，用它们做清醒标尺：正文里必须明确写出是谁测的（机构、作者或账号名）、测了多少样本或题目、怎么测的；材料里没有测试者或样本数的实测不得写成结论，只能不写；来自社交平台的要写明是社交平台上的个人/机构测试，不能写成官方结果。\n"
         "【事实与链接红线】只引用材料里真实出现的数字/时间/主体，正文里的 <a href=\"真实URL\">自然锚文本</a> 只能使用下方材料中出现过的真实 URL，绝不编造链接；仅用 <b> <i> <a href> <blockquote>。\n"
-        f"【主材料（{len(cands)} 条）】{json.dumps([{'source': c['source'], 'title': c['title'], 'url': c['url'], 'content': t} for c, t in zip(cands, texts)], ensure_ascii=False)}\n"
+        f"【主材料（{len(cands)} 条）】{json.dumps([{'source': c['source'], 'title': c['title'], 'url': c['url'], 'kind': c.get('kind', '官方'), 'content': t} for c, t in zip(cands, texts)], ensure_ascii=False)}\n"
         f"【核查补充材料】{json.dumps(extra_notes, ensure_ascii=False)}\n"
         '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"title":"标题","pillar":"板块英文key","article_html":"<b>标题</b>\\n\\n正文...","tags":["#标签1","#标签2"],"new_concepts":["新概念"],"progress_note":"20字内进展摘要"}'
     ), temp=0.5, max_tokens=32768, thinking_budget=4096)
@@ -510,6 +594,11 @@ def main() -> None:
     pillars = tech_tree.get("pillars", {})
     pillar_status = {k: {"name": v.get("name"), "last_updated": v.get("last_updated")} for k, v in pillars.items()}
     compact = [{"source": c["source"], "title": c["title"], "url": c["url"], "published": c.get("published", ""), "summary": c["summary"]} for c in candidates]
+    # 第三方实测雷达给的是摘要短句，初筛需要看到更多正文才能判断有没有测试过程和样本数据
+    for c, x in zip(candidates, compact):
+        if c.get("kind") == EVAL_KIND:
+            x["kind"] = EVAL_KIND
+            x["summary"] = clean_text(c.get("raw_passage") or c["summary"], 900)
 
     screen = call_gemini_json(client, (
         f"今天是 {today}。你是专注于【AI 大模型与非 LLM 流派（如世界模型/JEPA）+ 物理机器人（具身智能）】的前沿认知主编。\n"
@@ -517,11 +606,12 @@ def main() -> None:
         f"近期已写标题：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
         "请从候选列表中按优先级给出最多 3 个选题方案（拒绝纯融资通稿、口水新闻、过时旧文和无实质内容的小仓库；若全部无实质进展则 skip）。\n"
         "硬性规则：直接剔除所有客户案例、企业落地宣传和合作通稿（包括某公司用某模型提效、某企业接入/部署、战略合作、产品商业化推广等），无论来自哪家机构都不得入选；只保留三类：新模型发布、底层架构/算法突破、真机工程进展。\n"
+        "第三方实测（source 以“第三方实测雷达”开头、kind=第三方实测 的候选）从严：只有摘要里写明具体测试过程（测什么、怎么测、和谁对比）并给出样本数据（样本数/题目数/成功率等具体数字）的才准入围；只有观感、截图转述、标题党、没有样本数的一律剔除。\n"
         "每个选题方案只对应一个具体、窄的技术问题（focus，30 字内，例如“MoE 推理时的 KV 缓存压缩”，不要写“本周大模型进展”这种宽题目）。"
         "一个方案可以包含 1-4 条候选（items），可以来自不同机构，前提是它们确实在讲同一个技术问题、放在一起能把这个问题讲得更透；只有一条够好就只放一条，不要为凑数硬拼。以质量为准，优先最近发布、最具实质技术/工程推进、能补齐长期未更新板块的。\n"
         "每个方案同时输出 1-2 个简短中文关键词（每个不超过 15 字）用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
         f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"topics":[{"focus":"具体技术问题","items":["原样URL1","原样URL2"],"target_pillar":"板块英文key","verify_queries":["词1","词2"]}]}（topics 按优先级排序，最多 3 个）'
+        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"topics":[{"focus":"具体技术问题","items":["原样URL1","原样URL2"],"target_pillar":"板块英文key","verify_queries":["词1","词2"],"model_name":"若本方案讲的是某个新模型，填带版本号的模型名，否则填空字符串"}]}（topics 按优先级排序，最多 3 个）'
     ), temp=0.2, max_tokens=8192, thinking_budget=0)
     if screen.get("skip") is True:
         return log.info("初筛轮空: %s", screen.get("reason"))
@@ -552,7 +642,7 @@ def main() -> None:
 
     res, used_items, allowed_urls, target_pillar = None, [], set(), ""
     for i, (items, pick) in enumerate(shortlist, 1):
-        texts, extra_notes = enrich_selected(items, pick.get("verify_queries") or [])
+        texts, extra_notes = enrich_selected(items, pick.get("verify_queries") or [], model_name=str(pick.get("model_name") or ""))
         log.info("方案 %d 主材料 %d 条，正文 %s 字，补充材料 %d 条", i, len(items), "/".join(str(len(t)) for t in texts), len(extra_notes))
         good = [(c, t) for c, t in zip(items, texts) if len(t) >= MIN_TEXT_CHARS]
         if not good and not extra_notes:
