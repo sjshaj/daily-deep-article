@@ -11,8 +11,8 @@
     },
     "non_llm_world_models": {
       "name": "非 LLM 与世界模型流派",
-      "last_updated": null,
-      "last_summary": "",
+      "last_updated": "2026-12-17",
+      "last_summary": "TouchCompass三时域视触觉闭环真机提分",
       "default_tags": [
         "#世界模型",
         "#JEPA",
@@ -54,7 +54,9 @@
   "learned_concepts": [
     "UnifoLM-WBT",
     "Ash-Droid",
-    "SO-101"
+    "SO-101",
+    "TouchCompass",
+    "TouchAtlas"
   ],
   "known_tags": [
     "#LLM架构",
