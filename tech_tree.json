@@ -21,8 +21,8 @@
     },
     "efficiency_interpretability": {
       "name": "算力、数据与模型原理",
-      "last_updated": null,
-      "last_summary": "",
+      "last_updated": "2026-12-18",
+      "last_summary": "实测证明循环Transformer循环不等于推理步数",
       "default_tags": [
         "#合成数据",
         "#端侧推理",
@@ -56,7 +56,8 @@
     "Ash-Droid",
     "SO-101",
     "TouchCompass",
-    "TouchAtlas"
+    "TouchAtlas",
+    "循环Transformer"
   ],
   "known_tags": [
     "#LLM架构",

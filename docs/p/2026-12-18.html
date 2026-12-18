@@ -1,0 +1,26 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="google-site-verification" content="obnjoAHvD_1hBw6oSc_TMYyZsF5TaL0fxFXZeg011oI"><link rel="canonical" href="https://guji.dpdns.org/p/2026-12-18.html"><meta name="description" content="Siqi Zhu、Zhanyang Jin 等研究人员通过对开源循环语言模型（Looped Transformer）进行介入分析，明确了模型内部循环计算次数与测试期推理步数之间的实际对应关系。 循环语言模型在生成每个词元"><meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e0f12" media="(prefers-color-scheme: dark)"><title>循环Transformer循环次数与推理步数对应关系解析 · 盲区通信</title><style>:root{--bg:#f6f3ec;--text:#18181b;--muted:#6b6860;--accent:#b8741e;--border:rgba(24,24,27,.12);--hover:rgba(184,116,30,.05)}
+@media(prefers-color-scheme:dark){:root{--bg:#0e0f12;--text:#ece7dc;--muted:#8c887f;--accent:#d99b38;--border:rgba(236,231,220,.12);--hover:rgba(217,155,56,.06)}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",sans-serif;line-height:1.75;-webkit-font-smoothing:antialiased}
+.c{max-width:640px;margin:0 auto;padding:56px 24px 80px}
+.serif{font-family:"Songti SC","STSong","Noto Serif CJK SC",Georgia,serif}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.mh{padding-bottom:24px;margin-bottom:32px;border-bottom:1px solid var(--border)}
+.eb{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
+.mh h1{margin:0 0 8px;font-size:30px;font-weight:700;letter-spacing:.04em}.tl{margin:0;font-size:14px;color:var(--muted)}
+.il{list-style:none;padding:0;margin:0}.ii{border-bottom:1px solid var(--border)}
+.lk{display:block;padding:20px 8px;margin:0 -8px;text-decoration:none;color:inherit;border-radius:6px;transition:background .15s ease}
+.lk:hover,.lk:active{background:var(--hover)}.lk:hover .it,.lk:active .it{color:var(--accent)}
+.dt{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;letter-spacing:.04em}
+.it{display:block;font-size:19px;font-weight:600;line-height:1.45;color:var(--text)}
+.empty{color:var(--muted)}
+.back{display:inline-block;font-size:13px;color:var(--muted);text-decoration:none;margin-bottom:36px}.back:hover{color:var(--accent)}
+.ah{padding-bottom:20px;margin-bottom:28px;border-bottom:1px solid var(--border)}
+.ah h1{margin:6px 0 0;font-size:26px;font-weight:700;line-height:1.45;letter-spacing:.02em}
+article{line-height:1.8;font-size:17px}article p{margin:0 0 1.25em}
+article a,.src a{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;word-break:break-all}
+blockquote{margin:1.4em 0;padding-left:1em;border-left:2px solid var(--accent);color:var(--muted)}
+.tags{margin:28px 0 0;display:flex;flex-wrap:wrap;gap:8px}.tag{font-size:13px;color:var(--accent);text-decoration:none;border:1px solid var(--border);border-radius:999px;padding:2px 10px}.tag:hover{background:var(--hover)}
+.src{margin-top:36px;padding-top:16px;border-top:1px solid var(--border);font-size:13px;color:var(--muted)}</style></head><body><main class="c"><a class="back mono" href="../">← 返回盲区通信</a><header class="ah"><span class="dt mono">2026-12-18</span><h1 class="serif">循环Transformer循环次数与推理步数对应关系解析</h1></header><article><p>Siqi Zhu、Zhanyang Jin 等研究人员通过对开源循环语言模型（Looped Transformer）进行介入分析，明确了模型内部循环计算次数与测试期推理步数之间的实际对应关系。</p>
+<p>循环语言模型在生成每个词元（token）时，调用同一组参数权重重复执行多次计算。很多研究假设每增加一轮循环就等于在隐藏状态中执行了一步逻辑推导，认为只要在测试阶段增加循环次数，就能获得更强的复杂推理能力。隐藏状态本身是连续的数值向量，各轮循环内部是在进行多步逻辑推理，还是在做其他类型的数值平滑，一直缺乏逐层的因果验证。</p>
+<p>研究团队在论文《<a rel="noopener nofollow" target="_blank" href="https://arxiv.org/abs/2612.25599">Do Loops Count as Reasoning Steps? On the Nature of Recurrence in Pretrained Looped Language Models</a>》中，追踪了受测开源循环模型在每一轮循环后的隐藏状态和词元预测分布，并对隐藏状态实施了干预实验。分析显示，循环次数与推理步数并不存在一对一的对应关系。后一轮循环的主要工作是微调现有预测，在所有受测模型中，后一轮循环保持最高概率词元不变并进一步提升其置信度的比例占 42% 到 68%，真正替换掉最高概率词元的比例仅为 3% 到 22%。无论隐藏状态在循环中最终趋向收敛、漂移还是周期性震荡，最可能生成的词元在早期循环就已经稳定下来。</p>
+<p>在推理准确率方面，模型性能收益在接近训练设定的默认循环次数时就会饱和，继续增加循环次数并不能持续提高答题准确率。在消耗相同算力的情况下，让模型生成更长的文本思维链（CoT），其准确率提升幅度大于在隐层中堆叠循环次数。实验还发现，靠后的循环实际上在为后续词元提前构建表示，这部分工作在常规非循环模型中是由前几层网络完成的。</p>
+<p>这项测试表明循环深度并没有赋予模型无限制的隐式推理能力。在词元生成长度受限的场景中，循环机制能让模型以更少的输出词元维持同等准确率。基于预测结果早期稳定的物理特性，早期循环可以配合投机解码降低生成延迟，跨循环的键值缓存共享也能在显存受限时提高吞吐量。该结论建立在现有开源预训练循环模型的白盒测试之上，未涵盖更大规模的闭源未公开架构。</p></article><div class="tags"><a class="tag mono" href="../t/LLM%E6%9E%B6%E6%9E%84.html">#LLM架构</a><a class="tag mono" href="../t/%E6%8E%A8%E7%90%86%E4%B8%8E%E9%95%BF%E6%80%9D%E8%80%83.html">#推理与长思考</a><a class="tag mono" href="../t/%E5%8F%AF%E8%A7%A3%E9%87%8A%E6%80%A7.html">#可解释性</a></div><p class="src">信源：<a rel="noopener nofollow" target="_blank" href="https://arxiv.org/abs/2612.25599">https://arxiv.org/abs/2612.25599</a></p></main></body></html>

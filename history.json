@@ -36,5 +36,13 @@
     "urls": [
       "https://arxiv.org/abs/2612.13532"
     ]
+  },
+  {
+    "date": "2026-12-18",
+    "title": "循环Transformer循环次数与推理步数对应关系解析",
+    "url": "https://arxiv.org/abs/2612.25599",
+    "urls": [
+      "https://arxiv.org/abs/2612.25599"
+    ]
   }
 ]
