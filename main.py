@@ -36,7 +36,7 @@ GITHUB_ORGS = ["deepseek-ai", "QwenLM", "ByteDance-Seed", "zai-org", "MoonshotAI
                "stepfun-ai", "unitreerobotics", "Physical-Intelligence"]
 HF_ORGS = ["deepseek-ai", "Qwen", "ByteDance-Seed", "zai-org", "moonshotai", "MiniMaxAI",
            "stepfun-ai", "unitreerobotics", "physical-intelligence",
-           "meta-llama", "mistralai", "nvidia"]  # 海外只盯 HF，不盯其 GitHub
+           "meta-llama", "mistralai"]  # 海外只盯 HF，不盯其 GitHub
 ORG_WINDOW_DAYS, ORG_LIMIT = 21, 5
 RSS_LIMIT, MAX_ITEMS_PER_TOPIC, TOTAL_TEXT_BUDGET = 8, 4, 12000
 NOISE_KEYWORDS = ("融资快讯", "限时优惠", "早报", "大会致辞", "招聘启事", "抽奖")
