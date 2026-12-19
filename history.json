@@ -44,5 +44,13 @@
     "urls": [
       "https://arxiv.org/abs/2612.25599"
     ]
+  },
+  {
+    "date": "2026-12-19",
+    "title": "宇树开源Dex5s灵巧手转笔世界模型控制",
+    "url": "https://github.com/unitreerobotics/unitree_dex5s_pen_spin",
+    "urls": [
+      "https://github.com/unitreerobotics/unitree_dex5s_pen_spin"
+    ]
   }
 ]

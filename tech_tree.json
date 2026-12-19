@@ -42,8 +42,8 @@
     },
     "robotics_hardware_deployment": {
       "name": "感知、灵巧手与量产硬件",
-      "last_updated": "2026-12-15",
-      "last_summary": "宇树开源G1上下肢解耦全身遥操作系统",
+      "last_updated": "2026-12-19",
+      "last_summary": "宇树开源Dex5s灵巧手转笔世界模型仿真基准",
       "default_tags": [
         "#灵巧手",
         "#感知与触觉",
@@ -57,7 +57,8 @@
     "SO-101",
     "TouchCompass",
     "TouchAtlas",
-    "循环Transformer"
+    "循环Transformer",
+    "SuperMimic"
   ],
   "known_tags": [
     "#LLM架构",
