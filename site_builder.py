@@ -36,7 +36,9 @@ def _page(title: str, inner: str, path: str = "", desc: str = DESC) -> str:
             f'<meta name="google-site-verification" content="obnjoAHvD_1hBw6oSc_TMYyZsF5TaL0fxFXZeg011oI">'
             f'<link rel="canonical" href="{BASE}{path}"><meta name="description" content="{html.escape(desc)}">'
             f'<meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e0f12" media="(prefers-color-scheme: dark)">'
-            f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><main class="c">{inner}</main></body></html>\n')
+            f'<meta property="og:site_name" content="{SITE}"><meta property="og:title" content="{html.escape(title)}"><meta property="og:url" content="{BASE}{path}">'
+            + (f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": SITE, "alternateName": "BLINDSPOT DISPATCH", "url": BASE}, ensure_ascii=False)}</script>' if not path else '')
+            + f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><main class="c">{inner}</main></body></html>\n')
 
 
 _TAGLINE = re.compile(r"(?:#[\w\u4e00-\u9fff]+\s*)+")
