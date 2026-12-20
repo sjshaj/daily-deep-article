@@ -32,13 +32,14 @@ blockquote{margin:1.4em 0;padding-left:1em;border-left:2px solid var(--accent);c
 .src{margin-top:36px;padding-top:16px;border-top:1px solid var(--border);font-size:13px;color:var(--muted)}"""
 
 
-def _page(title: str, inner: str, path: str = "", desc: str = DESC) -> str:
+def _page(title: str, inner: str, path: str = "", desc: str = DESC, ld: dict = None) -> str:
     return (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<meta name="google-site-verification" content="obnjoAHvD_1hBw6oSc_TMYyZsF5TaL0fxFXZeg011oI">'
             f'<link rel="canonical" href="{BASE}{path}"><meta name="description" content="{html.escape(desc)}">'
             f'<meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e0f12" media="(prefers-color-scheme: dark)">'
             f'<meta property="og:site_name" content="{SITE}"><meta property="og:title" content="{html.escape(title)}"><meta property="og:url" content="{BASE}{path}">'
             + (f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": SITE, "alternateName": "BLINDSPOT DISPATCH", "url": BASE}, ensure_ascii=False)}</script>' if not path else '')
+            + (f'<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False).replace("</", "<\\/")}</script>' if ld else '')
             + f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><main class="c">{inner}</main></body></html>\n')
 
 
@@ -93,6 +94,35 @@ def publish(post: dict) -> str:
     return post.get('slug', post['date'])
 
 
+def _iso(p: dict) -> str:
+    """把 "Sun 2026-12-20 9:24 AM CST (UTC+08:00)" 之类转成 ISO 8601；认不出就只用日期。"""
+    t = str(p.get("time", ""))
+    m = re.search(r"(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?", t)
+    if not m:
+        return p["date"]
+    h = int(m.group(2)) % 12 + (12 if m.group(4) == "PM" else 0) if m.group(4) else int(m.group(2))
+    z = re.search(r"([+-]\d{2}:?\d{2})\)?\s*$", t)
+    tz = z.group(1) if z else "+08:00"
+    if ":" not in tz:
+        tz = tz[:3] + ":" + tz[3:]
+    return f"{m.group(1)}T{h:02d}:{m.group(3)}:00{tz}"
+
+
+def _article_ld(p: dict) -> dict:
+    """文章结构化数据：标题、发布时间、作者、信源，方便搜索引擎和 AI 识别。"""
+    url = f"{BASE}p/{p.get('slug', p['date'])}.html"
+    org = {"@type": "Organization", "name": SITE, "url": BASE}
+    ld = {"@context": "https://schema.org", "@type": "NewsArticle", "headline": p["title"][:110],
+          "datePublished": _iso(p), "dateModified": _iso(p),
+          "inLanguage": "zh-CN", "url": url, "mainEntityOfPage": url, "description": _desc(p),
+          "author": org, "publisher": org, "isPartOf": {"@type": "WebSite", "name": SITE, "url": BASE}}
+    if _tags(p):
+        ld["keywords"] = ",".join(t.lstrip("#") for t in _tags(p))
+    if str(p.get("source_url", "")).startswith("http"):
+        ld["isBasedOn"] = p["source_url"]
+    return ld
+
+
 def rebuild() -> None:
     posts = []
     for f in sorted((DOCS / "posts").glob("*.json"), reverse=True):
@@ -104,9 +134,9 @@ def rebuild() -> None:
         src = p.get("source_url", "")
         src_html = f'<p class="src">信源：<a rel="noopener nofollow" target="_blank" href="{html.escape(src)}">{html.escape(src)}</a></p>' if src.startswith("http") else ""
         inner = (f'<a class="back mono" href="../">← 返回{SITE}</a>'
-                 f'<header class="ah"><span class="dt mono">{html.escape(p["date"])}</span><h1 class="serif">{html.escape(p["title"])}</h1></header>'
+                 f'<header class="ah"><time class="dt mono" datetime="{_iso(p)}">{html.escape(p["date"])}</time><h1 class="serif">{html.escape(p["title"])}</h1></header>'
                  f'<article>{_body(p["html"])}</article>{_chips(_tags(p), "../")}{src_html}')
-        (DOCS / "p" / f"{p.get('slug', p['date'])}.html").write_text(_page(f"{p['title']} · {SITE}", inner, f"p/{p.get('slug', p['date'])}.html", _desc(p)), "utf-8")
+        (DOCS / "p" / f"{p.get('slug', p['date'])}.html").write_text(_page(f"{p['title']} · {SITE}", inner, f"p/{p.get('slug', p['date'])}.html", _desc(p), _article_ld(p)), "utf-8")
     items = "".join(f'<li class="ii"><a class="lk" href="p/{html.escape(p.get("slug", p["date"]))}.html"><span class="dt mono">{html.escape(p["date"])}</span><span class="it serif">{html.escape(p["title"])}</span></a></li>' for p in posts)
     lst = f'<ul class="il">{items}</ul>' if posts else '<p class="empty">还没有文章。</p>'
     # 标签页：每个 #标签 一页，列出带这个标签的文章
