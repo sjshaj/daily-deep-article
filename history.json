@@ -52,5 +52,14 @@
     "urls": [
       "https://github.com/unitreerobotics/unitree_dex5s_pen_spin"
     ]
+  },
+  {
+    "date": "2026-12-20",
+    "title": "循环Transformer复测：Qwen4实测涨分归零，收益收缩至局部推理开销",
+    "url": "https://www.52nlp.cn/?p=22353",
+    "urls": [
+      "https://www.52nlp.cn/?p=22353",
+      "https://magazine.sebastianraschka.com/p/roundup-looped-transformers-qwen4"
+    ]
   }
 ]
