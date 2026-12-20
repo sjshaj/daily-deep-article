@@ -780,6 +780,21 @@ def send_pending(path: str) -> None:
     send_telegram(html_text + link)
     p.unlink(missing_ok=True)
     log.info("Telegram 已发送。")
+    if link:
+        indexnow_ping(re.findall(r'href="([^"]+)"', link))
+
+
+def indexnow_ping(urls: list) -> None:
+    """网站就绪后通知必应等 IndexNow 搜索引擎来抓新文章；失败只记日志。"""
+    import site_builder
+    urls = [u for u in dict.fromkeys(urls + [site_builder.BASE]) if u.startswith(site_builder.BASE)]
+    try:
+        r = requests.post("https://api.indexnow.org/indexnow", timeout=(5.0, 15.0), json={
+            "host": site_builder.BASE.split("/")[2], "key": site_builder.INDEXNOW_KEY,
+            "keyLocation": f"{site_builder.BASE}{site_builder.INDEXNOW_KEY}.txt", "urlList": urls})
+        log.info("IndexNow 已提交 %d 个网址，返回 %d", len(urls), r.status_code)
+    except Exception as exc:
+        log.warning("IndexNow 提交失败（%s），不影响发布", exc)
 
 
 if __name__ == "__main__":

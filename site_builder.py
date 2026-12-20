@@ -7,6 +7,7 @@ DOCS = Path("docs")
 SITE = "盲区通信"
 BASE = "https://guji.dpdns.org/"
 DESC = "无关热搜，每天只寄出一则认知盲区"
+INDEXNOW_KEY = "37cc9103d1eb5e680c48c08055acfee1"  # 公开验证用，不是密钥；文件在 docs/<key>.txt
 CSS = """:root{--bg:#f6f3ec;--text:#18181b;--muted:#6b6860;--accent:#b8741e;--border:rgba(24,24,27,.12);--hover:rgba(184,116,30,.05)}
 @media(prefers-color-scheme:dark){:root{--bg:#0e0f12;--text:#ece7dc;--muted:#8c887f;--accent:#d99b38;--border:rgba(236,231,220,.12);--hover:rgba(217,155,56,.06)}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",sans-serif;line-height:1.75;-webkit-font-smoothing:antialiased}
@@ -126,6 +127,7 @@ def rebuild() -> None:
     urls = [(BASE, posts[0]["date"] if posts else None)] + [(f"{BASE}p/{p.get('slug', p['date'])}.html", p["date"]) for p in posts] + [(f"{BASE}t/{quote(_tag_file(t))}.html", ps[0]["date"]) for t, ps in by_tag.items()]
     sm = "".join(f"<url><loc>{u}</loc>" + (f"<lastmod>{d}</lastmod>" if d else "") + "</url>" for u, d in urls)
     (DOCS / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{sm}</urlset>\n', "utf-8")
+    (DOCS / f"{INDEXNOW_KEY}.txt").write_text(INDEXNOW_KEY, "utf-8")
     (DOCS / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {BASE}sitemap.xml\n", "utf-8")
 
 
