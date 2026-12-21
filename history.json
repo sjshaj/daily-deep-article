@@ -61,5 +61,13 @@
       "https://www.52nlp.cn/?p=22353",
       "https://magazine.sebastianraschka.com/p/roundup-looped-transformers-qwen4"
     ]
+  },
+  {
+    "date": "2026-12-21",
+    "title": "PACE-GRPO重构扩散策略在线强化的三维探索机制",
+    "url": "https://arxiv.org/abs/2612.17766",
+    "urls": [
+      "https://arxiv.org/abs/2612.17766"
+    ]
   }
 ]
