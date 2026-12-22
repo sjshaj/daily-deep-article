@@ -42,8 +42,8 @@
     },
     "robotics_hardware_deployment": {
       "name": "感知、灵巧手与量产硬件",
-      "last_updated": "2026-12-19",
-      "last_summary": "宇树开源Dex5s灵巧手转笔世界模型仿真基准",
+      "last_updated": "2026-12-22",
+      "last_summary": "NVIDIA实现双足机器人端侧智能体在Jetson的闭环验证",
       "default_tags": [
         "#灵巧手",
         "#感知与触觉",
@@ -60,7 +60,9 @@
     "循环Transformer",
     "SuperMimic",
     "Looped Qwen4",
-    "PACE-GRPO"
+    "PACE-GRPO",
+    "Cosmos 3 Edge",
+    "Microduck"
   ],
   "known_tags": [
     "#LLM架构",

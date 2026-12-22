@@ -69,5 +69,13 @@
     "urls": [
       "https://arxiv.org/abs/2612.17766"
     ]
+  },
+  {
+    "date": "2026-12-22",
+    "title": "NVIDIA把VLM与智能体闭环压缩进Jetson Orin Nano板卡",
+    "url": "https://huggingface.co/blog/nvidia/from-prompt-to-action-agentic-control-of-microduck",
+    "urls": [
+      "https://huggingface.co/blog/nvidia/from-prompt-to-action-agentic-control-of-microduck"
+    ]
   }
 ]
