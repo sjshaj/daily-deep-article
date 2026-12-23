@@ -647,7 +647,7 @@ def hollow_json(prompt: str) -> dict[str, Any]:
     if not key:
         raise RuntimeError("缺少 HOLLOW_API_KEY")
     last = ""
-    for k in range(4):
+    for k in range(10):
         try:
             r = requests.post("https://hollow.kz.ci/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 300),
                               json={"model": os.environ.get("HOLLOW_MODEL", "").strip() or "gpt-6.2-sol", "max_tokens": 16000,
@@ -663,7 +663,7 @@ def hollow_json(prompt: str) -> dict[str, Any]:
         except Exception as exc:
             last = str(exc)[:200]
         log.warning("Hollow 第 %d 次失败: %s", k + 1, last)
-        time.sleep(20 if "429" in last else 10)
+        time.sleep(min(15 * (k + 1), 90))  # 排队满/524 时耐心等，不换其他模型（用户 2026-12-23）
     raise RuntimeError(f"Hollow 失败: {last}")
 
 
@@ -736,8 +736,8 @@ def zro_json(prompt: str) -> dict[str, Any]:
 
 
 def batch_scorer():
-    """批量打分：Hollow gpt-6.2-sol → Zro DeepSeek → 智谱 GLM，依次兜底；都没配置时返回 None（退回 Gemini 大批次）。"""
-    fns = [f for f, k in ((hollow_json, "HOLLOW_API_KEY"), (zro_json, "ZRO_API_KEY"), (zhipu_json, "ZHIPU_API_KEY")) if os.environ.get(k)]
+    """批量打分：只用 Hollow gpt-6.2-sol（长重试）；都没配置时返回 None（退回 Gemini 大批次）。"""
+    fns = [hollow_json] if os.environ.get("HOLLOW_API_KEY") else []  # 只用 Hollow gpt-6.2-sol，不换 Zro/智谱（用户 2026-12-23）
     if not fns:
         return None
     def run(prompt: str) -> dict[str, Any]:
