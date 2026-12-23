@@ -31,5 +31,5 @@ jobs:
       - name: Save report
         if: always()
         run: |
-          git add -A replay_report.md data/replay_ledger.jsonl data/replay_scores.json || true
-          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "replay report [skip ci]" && git push || true
+          for f in replay_report.md data/replay_ledger.jsonl data/replay_scores.json; do [ -e "$f" ] && git add -f "$f"; done
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "replay report [skip ci]" && (git pull --rebase -q || true) && git push || true
