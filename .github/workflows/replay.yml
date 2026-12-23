@@ -9,7 +9,7 @@ jobs:
   replay:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,9 +27,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRIMARY_MODEL: ${{ vars.PRIMARY_MODEL }}
           FALLBACK_MODEL: ${{ vars.FALLBACK_MODEL }}
-        run: python replay.py
+        run: python replay_brief.py
       - name: Save report
         if: always()
         run: |
-          for f in replay_report.md data/replay_ledger.jsonl data/replay_scores.json; do [ -e "$f" ] && git add -f "$f"; done
+          for f in replay_brief.md data/replay_brief_ledger.jsonl; do [ -e "$f" ] && git add -f "$f"; done
           git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "replay report [skip ci]" && (git pull --rebase -q || true) && git push || true
