@@ -821,7 +821,7 @@ def _nostr_post(title: str, html_text: str, url: str) -> None:
     sk = os.environ.get("NOSTR_SECRET_HEX", "").strip()
     if not sk:
         return
-    meta = {"name": "盲区通信", "about": "无关热搜，每天只寄出一则认知盲区 https://guji.dpdns.org/", "website": "https://guji.dpdns.org/", "picture": "https://guji.dpdns.org/avatar.png", "bot": True}
+    meta = {"name": "盲区通信", "about": "无关热搜，每天只寄出一则认知盲区 https://guji.dpdns.org/ Telegram：https://t.me/guji_ai_daily", "website": "https://guji.dpdns.org/", "picture": "https://guji.dpdns.org/avatar.png", "bot": True}
     _nostr_send(_nostr_event(sk, 0, json.dumps(meta, ensure_ascii=False), []))  # 资料卡，可替换事件，每次覆盖无害
     ev = _nostr_event(sk, 1, f"{title}\n\n{url}", [["r", url], ["t", "ai"], ["t", "robotics"]])
     log.info("Nostr 已发到 %d 个中继", _nostr_send(ev))
@@ -843,6 +843,7 @@ def _telegraph_nodes(html_text: str, url: str) -> list:
         if kids:
             nodes.append({"tag": "p", "children": kids})
     nodes.append({"tag": "p", "children": ["原文：", {"tag": "a", "attrs": {"href": url}, "children": [url]}]})
+    nodes.append({"tag": "p", "children": ["每日更新：", {"tag": "a", "attrs": {"href": "https://t.me/guji_ai_daily"}, "children": ["Telegram 频道"]}]})
     return nodes
 
 
@@ -865,7 +866,7 @@ def _tumblr_post(title: str, html_text: str, url: str) -> None:
     desc = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", re.sub(r"^\s*<b>[^<]*</b>", "", html_text)))[:300]
     r = requests.post(f"https://api.tumblr.com/v2/blog/{keys[4]}/post", timeout=(5.0, 20.0),
                       auth=OAuth1(keys[0], keys[1], keys[2], keys[3]),
-                      data={"type": "link", "url": url, "title": title, "description": desc, "tags": "AI,机器人,大模型,盲区通信"})
+                      data={"type": "link", "url": url, "title": title, "description": desc + " ｜ 每日更新：https://t.me/guji_ai_daily", "tags": "AI,机器人,大模型,盲区通信"})
     log.info("Tumblr 返回 %d", r.status_code)
 
 
@@ -898,7 +899,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
     """同步到 dev.to（canonical 指回原文）和 Bluesky（标题 + 链接卡片）；没配密钥就跳过，失败只记日志。"""
     key = os.environ.get("DEVTO_API_KEY", "").strip()
     if key:
-        body = _tg_to_md(html_text, title) + f"\n\n---\n原文：[{url}]({url})"
+        body = _tg_to_md(html_text, title) + f"\n\n---\n原文：[{url}]({url})\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
         try:
             r = requests.post("https://dev.to/api/articles", timeout=(5.0, 30.0),
                               headers={"api-key": key, "Accept": "application/vnd.forem.api-v1+json", "User-Agent": "Mozilla/5.0 guji-sync"},

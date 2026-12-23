@@ -7,6 +7,7 @@ DOCS = Path("docs")
 SITE = "盲区通信"
 BASE = "https://guji.dpdns.org/"
 DESC = "无关热搜，每天只寄出一则认知盲区"
+TG_URL = "https://t.me/guji_ai_daily"
 INDEXNOW_KEY = "37cc9103d1eb5e680c48c08055acfee1"  # 公开验证用，不是密钥；文件在 docs/<key>.txt
 CSS = """:root{--bg:#f6f3ec;--text:#18181b;--muted:#6b6860;--accent:#b8741e;--border:rgba(24,24,27,.12);--hover:rgba(184,116,30,.05)}
 @media(prefers-color-scheme:dark){:root{--bg:#0e0f12;--text:#ece7dc;--muted:#8c887f;--accent:#d99b38;--border:rgba(236,231,220,.12);--hover:rgba(217,155,56,.06)}}
@@ -23,6 +24,7 @@ CSS = """:root{--bg:#f6f3ec;--text:#18181b;--muted:#6b6860;--accent:#b8741e;--bo
 .dt{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;letter-spacing:.04em}
 .it{display:block;font-size:19px;font-weight:600;line-height:1.45;color:var(--text)}
 .empty{color:var(--muted)}
+.sub{color:var(--accent);text-decoration:none}.sub:hover{text-decoration:underline}
 .back{display:inline-block;font-size:13px;color:var(--muted);text-decoration:none;margin-bottom:36px}.back:hover{color:var(--accent)}
 .ah{padding-bottom:20px;margin-bottom:28px;border-bottom:1px solid var(--border)}
 .ah h1{margin:6px 0 0;font-size:26px;font-weight:700;line-height:1.45;letter-spacing:.02em}
@@ -164,7 +166,8 @@ def rebuild() -> None:
         src_html = f'<p class="src">信源：<a rel="noopener nofollow" target="_blank" href="{html.escape(src)}">{html.escape(src)}</a></p>' if src.startswith("http") else ""
         inner = (f'<a class="back mono" href="../">← 返回{SITE}</a>'
                  f'<header class="ah"><time class="dt mono" datetime="{_iso(p)}">{html.escape(p["date"])}</time><h1 class="serif">{html.escape(p["title"])}</h1></header>'
-                 f'<article>{_body(p["html"])}</article>{_chips(_tags(p), "../")}{src_html}')
+                 f'<article>{_body(p["html"])}</article>{_chips(_tags(p), "../")}{src_html}'
+                 f'<p class="src">订阅：<a rel="noopener" target="_blank" href="{TG_URL}">Telegram 频道</a> · <a href="../feed.xml">RSS</a></p>')
         (DOCS / "p" / f"{p.get('slug', p['date'])}.html").write_text(_page(f"{p['title']} · {SITE}", inner, f"p/{p.get('slug', p['date'])}.html", _desc(p), _article_ld(p)), "utf-8")
     items = "".join(f'<li class="ii"><a class="lk" href="p/{html.escape(p.get("slug", p["date"]))}.html"><span class="dt mono">{html.escape(p["date"])}</span><span class="it serif">{html.escape(p["title"])}</span></a></li>' for p in posts)
     lst = f'<ul class="il">{items}</ul>' if posts else '<p class="empty">还没有文章。</p>'
@@ -181,7 +184,7 @@ def rebuild() -> None:
         li = "".join(f'<li class="ii"><a class="lk" href="../p/{html.escape(x.get("slug", x["date"]))}.html"><span class="dt mono">{html.escape(x["date"])}</span><span class="it serif">{html.escape(x["title"])}</span></a></li>' for x in ps)
         inner = (f'<a class="back mono" href="../">← 返回{SITE}</a><header class="ah"><span class="dt mono">{len(ps)} 篇</span><h1 class="serif">{html.escape(t)}</h1></header><ul class="il">{li}</ul>')
         (tdir / f"{_tag_file(t)}.html").write_text(_page(f"{t} · {SITE}", inner, f"t/{quote(_tag_file(t))}.html", f"{SITE}里标记为 {t} 的文章"), "utf-8")
-    head = f'<header class="mh"><img class="av" src="avatar.png" width="64" height="64" alt="{SITE}"><div class="eb mono">BLINDSPOT DISPATCH</div><h1 class="serif">{SITE}</h1><p class="tl">{DESC}</p></header>'
+    head = f'<header class="mh"><img class="av" src="avatar.png" width="64" height="64" alt="{SITE}"><div class="eb mono">BLINDSPOT DISPATCH</div><h1 class="serif">{SITE}</h1><p class="tl">{DESC}</p><p class="tl"><a class="sub" href="{TG_URL}" rel="noopener" target="_blank">Telegram 频道</a> · <a class="sub" href="feed.xml">RSS</a></p></header>'
     (DOCS / "index.html").write_text(_page(SITE, head + lst), "utf-8")
     urls = [(BASE, posts[0]["date"] if posts else None)] + [(f"{BASE}p/{p.get('slug', p['date'])}.html", p["date"]) for p in posts] + [(f"{BASE}t/{quote(_tag_file(t))}.html", ps[0]["date"]) for t, ps in by_tag.items()]
     sm = "".join(f"<url><loc>{u}</loc>" + (f"<lastmod>{d}</lastmod>" if d else "") + "</url>" for u, d in urls)
