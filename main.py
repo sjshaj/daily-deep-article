@@ -641,6 +641,49 @@ def zhipu_json(prompt: str) -> dict[str, Any]:
     raise RuntimeError(f"智谱失败: {last}")
 
 
+def zro_json(prompt: str) -> dict[str, Any]:
+    """Zro（MoonMath）免费 DeepSeek V4.1 Flash：批量初筛首选，快且分数拉得开。失败交给智谱兜底。"""
+    key = os.environ.get("ZRO_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("缺少 ZRO_API_KEY")
+    last = ""
+    for k in range(3):
+        try:
+            r = requests.post("https://zro.moonmath.ai/v1/chat/completions", headers={"Authorization": f"Bearer {key}"}, timeout=(10, 300),
+                              json={"model": "deepseek-v4.1-flash", "temperature": 0.3, "max_tokens": 16000, "response_format": {"type": "json_object"},
+                                    "messages": [{"role": "user", "content": prompt}]})
+            if r.status_code == 200:
+                txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (r.json()["choices"][0]["message"].get("content") or "").strip()))
+                data = json.loads(txt)
+                if isinstance(data, dict):
+                    return data
+            last = f"{r.status_code} {r.text[:200]}"
+            if r.status_code in (401, 402, 403):
+                break
+        except Exception as exc:
+            last = str(exc)[:200]
+        log.warning("Zro 第 %d 次失败: %s", k + 1, last)
+        time.sleep(10 * (k + 1))
+    raise RuntimeError(f"Zro 失败: {last}")
+
+
+def batch_scorer():
+    """批量打分：Zro 首选，智谱兜底；都没配置时返回 None（退回 Gemini 大批次）。"""
+    fns = [f for f, k in ((zro_json, "ZRO_API_KEY"), (zhipu_json, "ZHIPU_API_KEY")) if os.environ.get(k)]
+    if not fns:
+        return None
+    def run(prompt: str) -> dict[str, Any]:
+        err = None
+        for f in fns:
+            try:
+                return f(prompt)
+            except Exception as exc:
+                err = exc
+                log.warning("批量打分模型失败，换下一个：%s", exc)
+        raise err
+    return run
+
+
 def send_private(text: str) -> None:
     """只发给 TELEGRAM_CHAT_ID 里的私聊（正数 id），不发频道。"""
     tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -679,7 +722,7 @@ def main() -> None:
 
     client = genai.Client()
     llm = lambda prompt: call_gemini_json(client, prompt, temp=0.2, max_tokens=16384, thinking_budget=0)
-    out = screen.run(fresh, ledger, history, now_utc, reg, llm, batch_llm=zhipu_json if os.environ.get("ZHIPU_API_KEY") else None)
+    out = screen.run(fresh, ledger, history, now_utc, reg, llm, batch_llm=batch_scorer())
     log.info("初筛：%s", out["decision"])
     pillars = tech_tree.get("pillars", {})
     shortlist = []

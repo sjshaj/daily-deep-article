@@ -3,7 +3,7 @@ import json, logging, os, sys
 from datetime import datetime, timedelta, timezone
 
 import recall, screen
-from main import call_gemini_json, genai, zhipu_json
+from main import call_gemini_json, genai, zhipu_json, batch_scorer
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("replay")
@@ -48,7 +48,7 @@ def main():
                 seen_keys[it["key"]] = it
             fresh = fresh[: screen.BATCH * screen.MAX_BATCHES]
             screen.fetch_texts(fresh, reg, cache)
-            screen.score_batches(fresh, real_hist, now, zhipu_json, size=screen.BATCH)
+            screen.score_batches(fresh, real_hist, now, batch_scorer(), size=screen.BATCH)
             for it in fresh:
                 seen_keys[it["key"]] = it
                 scores[it["key"]] = {k: it.get(k) for k in ("scores", "total", "category", "reason", "event", "text", "text_fallback", "official_url", "lead_only")}
@@ -78,7 +78,7 @@ def main():
         now = datetime.fromisoformat(d + "T01:23:00+00:00")
         seen = {h["url"] for h in history} | {u for h in history for u in h.get("urls", [])}
         fresh, filtered, _ = recall.recall(reg, now, ledger, raw=raw, extra_seen=seen)
-        out = screen.run(fresh, ledger, history, now, reg, llm, text_cache=cache, batch_llm=zhipu_json)
+        out = screen.run(fresh, ledger, history, now, reg, llm, text_cache=cache, batch_llm=batch_scorer())
         used = set()
         if out["topics"]:
             t = out["topics"][0]

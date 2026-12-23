@@ -9,7 +9,7 @@ import requests, trafilatura
 import recall
 
 log = logging.getLogger(__name__)
-BATCH, RERANK_N, MAX_BATCHES = 20, 12, 12   # 批量打分走智谱免费 GLM-4.7-Flash；复评与写作走 Gemini（免费层每模型每天 20 次）
+BATCH, RERANK_N, MAX_BATCHES = 20, 12, 12   # 批量打分走 Zro 免费 DeepSeek V4.1 Flash，智谱 GLM-4.7-Flash 兜底；复评与写作走 Gemini（免费层每模型每天 20 次）
 GEMINI_BATCH, GEMINI_MAX_BATCHES = 40, 4   # 没有智谱时退回 Gemini 打分，用大批次省额度
 TEXT_CHARS, MIN_FULLTEXT = 1000, 400
 THRESHOLD, DEFER_AT = 3.2, 3.8
