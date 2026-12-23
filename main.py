@@ -696,11 +696,11 @@ def astra_json(prompt: str) -> dict[str, Any]:
 
 
 def rerank_scorer(gemini_llm):
-    """全局复评：gpt-6.3-astra → gpt-6.2-sol → Gemini。Astra 全站常排队，等不到就降级。"""
+    """全局复评：gpt-6.2-sol → Gemini。不用 Astra（全站排队太久，用户 2026-12-23 决定）。"""
     if not os.environ.get("HOLLOW_API_KEY"):
         return gemini_llm
     def run(prompt: str) -> dict[str, Any]:
-        for name, fn in (("Astra", astra_json), ("gpt-6.2-sol", hollow_json)):
+        for name, fn in (("gpt-6.2-sol", hollow_json),):
             try:
                 return fn(prompt)
             except Exception as exc:
