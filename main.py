@@ -821,7 +821,7 @@ def _nostr_post(title: str, html_text: str, url: str) -> None:
     sk = os.environ.get("NOSTR_SECRET_HEX", "").strip()
     if not sk:
         return
-    meta = {"name": "盲区通信", "about": "无关热搜，每天只寄出一则认知盲区 https://guji.dpdns.org/", "website": "https://guji.dpdns.org/", "bot": True}
+    meta = {"name": "盲区通信", "about": "无关热搜，每天只寄出一则认知盲区 https://guji.dpdns.org/", "website": "https://guji.dpdns.org/", "picture": "https://guji.dpdns.org/avatar.png", "bot": True}
     _nostr_send(_nostr_event(sk, 0, json.dumps(meta, ensure_ascii=False), []))  # 资料卡，可替换事件，每次覆盖无害
     ev = _nostr_event(sk, 1, f"{title}\n\n{url}", [["r", url], ["t", "ai"], ["t", "robotics"]])
     log.info("Nostr 已发到 %d 个中继", _nostr_send(ev))
