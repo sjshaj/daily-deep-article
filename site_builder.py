@@ -37,8 +37,10 @@ def _page(title: str, inner: str, path: str = "", desc: str = DESC, ld: dict = N
             f'<meta name="google-site-verification" content="obnjoAHvD_1hBw6oSc_TMYyZsF5TaL0fxFXZeg011oI">'
             f'<link rel="canonical" href="{BASE}{path}"><link rel="alternate" type="application/rss+xml" title="{SITE}" href="{BASE}feed.xml"><meta name="description" content="{html.escape(desc)}">'
             f'<meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e0f12" media="(prefers-color-scheme: dark)">'
+            f'<link rel="icon" href="{BASE}favicon.ico" sizes="any"><link rel="icon" type="image/png" href="{BASE}avatar.png"><link rel="apple-touch-icon" href="{BASE}apple-touch-icon.png">'
+            f'<meta property="og:image" content="{BASE}avatar.png"><meta name="twitter:card" content="summary">'
             f'<meta property="og:site_name" content="{SITE}"><meta property="og:title" content="{html.escape(title)}"><meta property="og:url" content="{BASE}{path}">'
-            + (f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": SITE, "alternateName": "BLINDSPOT DISPATCH", "url": BASE}, ensure_ascii=False)}</script>' if not path else '')
+            + (f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": SITE, "alternateName": "BLINDSPOT DISPATCH", "url": BASE, "image": BASE + "avatar.png"}, ensure_ascii=False)}</script>' if not path else '')
             + (f'<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False).replace("</", "<\\/")}</script>' if ld else '')
             + f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><main class="c">{inner}</main></body></html>\n')
 
@@ -111,7 +113,7 @@ def _iso(p: dict) -> str:
 def _article_ld(p: dict) -> dict:
     """文章结构化数据：标题、发布时间、作者、信源，方便搜索引擎和 AI 识别。"""
     url = f"{BASE}p/{p.get('slug', p['date'])}.html"
-    org = {"@type": "Organization", "name": SITE, "url": BASE}
+    org = {"@type": "Organization", "name": SITE, "url": BASE, "logo": {"@type": "ImageObject", "url": BASE + "avatar.png"}}
     ld = {"@context": "https://schema.org", "@type": "NewsArticle", "headline": p["title"][:110],
           "datePublished": _iso(p), "dateModified": _iso(p),
           "inLanguage": "zh-CN", "url": url, "mainEntityOfPage": url, "description": _desc(p),
@@ -144,7 +146,7 @@ def _feed(posts: list) -> str:
                      f"<pubDate>{_rfc822(p)}</pubDate>{cats}<description><![CDATA[{body}]]></description></item>")
     last = _rfc822(posts[0]) if posts else ""
     return (f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>'
-            f'<title>{SITE}</title><link>{BASE}</link><description>{html.escape(DESC)}</description><language>zh-CN</language>'
+            f'<title>{SITE}</title><link>{BASE}</link><description>{html.escape(DESC)}</description><language>zh-CN</language><image><url>{BASE}avatar.png</url><title>{SITE}</title><link>{BASE}</link></image>'
             f'<atom:link href="{BASE}feed.xml" rel="self" type="application/rss+xml"/><atom:link href="https://pubsubhubbub.appspot.com/" rel="hub"/><lastBuildDate>{last}</lastBuildDate>'
             + "".join(items) + "</channel></rss>\n")
 
