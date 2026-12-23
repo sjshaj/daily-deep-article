@@ -647,7 +647,7 @@ def hollow_json(prompt: str) -> dict[str, Any]:
     if not key:
         raise RuntimeError("缺少 HOLLOW_API_KEY")
     last = ""
-    for k in range(2):
+    for k in range(4):
         try:
             r = requests.post("https://hollow.kz.ci/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 300),
                               json={"model": os.environ.get("HOLLOW_MODEL", "").strip() or "gpt-6.2-sol", "max_tokens": 16000,
@@ -663,8 +663,50 @@ def hollow_json(prompt: str) -> dict[str, Any]:
         except Exception as exc:
             last = str(exc)[:200]
         log.warning("Hollow 第 %d 次失败: %s", k + 1, last)
-        time.sleep(10)
+        time.sleep(20 if "429" in last else 10)
     raise RuntimeError(f"Hollow 失败: {last}")
+
+
+def astra_json(prompt: str) -> dict[str, Any]:
+    """Hollow 免费组 gpt-6.3-astra（/v1/responses，每用户 3 RPM、每天 $90 单独额度）：全局复评首选，省下 Gemini 给写作。"""
+    key = os.environ.get("HOLLOW_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("缺少 HOLLOW_API_KEY")
+    last = ""
+    for k in range(5):
+        try:
+            r = requests.post("https://hollow.kz.ci/v1/responses", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 600),
+                              json={"model": "gpt-6.3-astra", "max_output_tokens": 16000, "input": prompt + "\n\n只输出 JSON，不要任何其他文字。"})
+            d = r.json()
+            if r.status_code == 200 and d.get("output"):
+                txt = "".join(c.get("text", "") for o in d["output"] for c in (o.get("content") or []) if isinstance(c, dict))
+                txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", txt.strip()))
+                data = json.loads(txt[txt.find("{"): txt.rfind("}") + 1])
+                if isinstance(data, dict):
+                    return data
+            last = f"{r.status_code} {str(d.get('error') or d)[:200]}"
+            if r.status_code in (401, 402, 403):
+                break
+        except Exception as exc:
+            last = str(exc)[:200]
+        log.warning("Astra 第 %d 次失败: %s", k + 1, last)
+        m = re.search(r"retry in (\d+)s", last)
+        time.sleep(min(int(m.group(1)) + 2, 60) if m else 15)
+    raise RuntimeError(f"Astra 失败: {last}")
+
+
+def rerank_scorer(gemini_llm):
+    """全局复评：gpt-6.3-astra → gpt-6.2-sol → Gemini。Astra 全站常排队，等不到就降级。"""
+    if not os.environ.get("HOLLOW_API_KEY"):
+        return gemini_llm
+    def run(prompt: str) -> dict[str, Any]:
+        for name, fn in (("Astra", astra_json), ("gpt-6.2-sol", hollow_json)):
+            try:
+                return fn(prompt)
+            except Exception as exc:
+                log.warning("复评 %s 失败，换下一个：%s", name, exc)
+        return gemini_llm(prompt)
+    return run
 
 
 def zro_json(prompt: str) -> dict[str, Any]:
@@ -748,7 +790,7 @@ def main() -> None:
 
     client = genai.Client()
     llm = lambda prompt: call_gemini_json(client, prompt, temp=0.2, max_tokens=16384, thinking_budget=0)
-    out = screen.run(fresh, ledger, history, now_utc, reg, llm, batch_llm=batch_scorer())
+    out = screen.run(fresh, ledger, history, now_utc, reg, rerank_scorer(llm), batch_llm=batch_scorer())
     log.info("初筛：%s", out["decision"])
     pillars = tech_tree.get("pillars", {})
     shortlist = []

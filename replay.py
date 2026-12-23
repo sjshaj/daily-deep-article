@@ -3,7 +3,7 @@ import json, logging, os, sys
 from datetime import datetime, timedelta, timezone
 
 import recall, screen
-from main import call_gemini_json, genai, zhipu_json, batch_scorer
+from main import call_gemini_json, genai, zhipu_json, batch_scorer, rerank_scorer
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("replay")
@@ -78,7 +78,7 @@ def main():
         now = datetime.fromisoformat(d + "T01:23:00+00:00")
         seen = {h["url"] for h in history} | {u for h in history for u in h.get("urls", [])}
         fresh, filtered, _ = recall.recall(reg, now, ledger, raw=raw, extra_seen=seen)
-        out = screen.run(fresh, ledger, history, now, reg, llm, text_cache=cache, batch_llm=batch_scorer())
+        out = screen.run(fresh, ledger, history, now, reg, rerank_scorer(llm), text_cache=cache, batch_llm=batch_scorer())
         used = set()
         if out["topics"]:
             t = out["topics"][0]
