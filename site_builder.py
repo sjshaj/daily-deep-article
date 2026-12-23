@@ -42,7 +42,7 @@ def _page(title: str, inner: str, path: str = "", desc: str = DESC, ld: dict = N
             f'<meta property="og:image" content="{BASE}avatar.png"><meta name="twitter:card" content="summary">'
             f'<meta property="og:site_name" content="{SITE}"><meta property="og:title" content="{html.escape(title)}"><meta property="og:url" content="{BASE}{path}">'
             + (f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": SITE, "alternateName": "BLINDSPOT DISPATCH", "url": BASE, "image": BASE + "avatar.png"}, ensure_ascii=False)}</script>' if not path else '')
-            + (f'<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False).replace("</", "<\\/")}</script>' if ld else '')
+            + ('<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False).replace("</", "<\\/") + '</script>' if ld else '')
             + f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><main class="c">{inner}</main></body></html>\n')
 
 
