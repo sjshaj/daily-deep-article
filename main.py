@@ -719,7 +719,7 @@ def main() -> None:
     defer_file = os.environ.get("TG_DEFER_FILE", "").strip()
     if defer_file:
         # 网站要等 workflow 推送 docs 后 Pages 才部署；先把消息存起来，部署完成（github.io 返回 200）后再发
-        Path(defer_file).write_text(json.dumps({"html": final_html, "link": link, "check_url": check_url}, ensure_ascii=False), "utf-8")
+        Path(defer_file).write_text(json.dumps({"html": final_html, "link": link, "check_url": check_url, "title": title, "tags": tags}, ensure_ascii=False), "utf-8")
         log.info("Telegram 消息已暂存，等待网站部署后发送: %s", check_url or "（无网页版）")
     else:
         send_telegram(final_html + link)
@@ -781,7 +781,59 @@ def send_pending(path: str) -> None:
     p.unlink(missing_ok=True)
     log.info("Telegram 已发送。")
     if link:
-        indexnow_ping(re.findall(r'href="([^"]+)"', link))
+        urls = re.findall(r'href="([^"]+)"', link)
+        indexnow_ping(urls)
+        if urls and data.get("title"):
+            crosspost(data["title"], html_text, urls[0])
+
+
+def _tg_to_md(html_text: str, title: str) -> str:
+    """Telegram HTML（b/i/blockquote/a）转 Markdown，去掉开头重复的标题与末尾标签行。"""
+    s = html_text.strip()
+    s = re.sub(r"^<b>[^<]*</b>\s*", "", s)
+    s = re.sub(r"(?:\s*#[\w\u4e00-\u9fff]+)+\s*$", "", s)
+    s = re.sub(r'<a [^>]*href="([^"]+)"[^>]*>(.*?)</a>', r"[\2](\1)", s, flags=re.S)
+    s = re.sub(r"</?b>", "**", s)
+    s = re.sub(r"</?i>", "*", s)
+    s = re.sub(r"<blockquote[^>]*>(.*?)</blockquote>", lambda m: "\n".join("> " + l for l in m.group(1).strip().splitlines()), s, flags=re.S)
+    s = re.sub(r"<[^>]+>", "", s)
+    import html as _h
+    return _h.unescape(s).strip()
+
+
+def crosspost(title: str, html_text: str, url: str) -> None:
+    """同步到 dev.to（canonical 指回原文）和 Bluesky（标题 + 链接卡片）；没配密钥就跳过，失败只记日志。"""
+    key = os.environ.get("DEVTO_API_KEY", "").strip()
+    if key:
+        body = _tg_to_md(html_text, title) + f"\n\n---\n原文：[{url}]({url})"
+        try:
+            r = requests.post("https://dev.to/api/articles", timeout=(5.0, 30.0),
+                              headers={"api-key": key, "Accept": "application/vnd.forem.api-v1+json", "User-Agent": "Mozilla/5.0 guji-sync"},
+                              json={"article": {"title": title[:128], "body_markdown": body, "published": True,
+                                                "canonical_url": url, "tags": ["ai", "machinelearning", "robotics", "chinese"]}})
+            log.info("dev.to 同步返回 %d %s", r.status_code, (r.json().get("url") if r.ok else r.text[:200]))
+        except Exception as exc:
+            log.warning("dev.to 同步失败（%s），不影响发布", exc)
+    handle, pw = os.environ.get("BSKY_HANDLE", "").strip(), os.environ.get("BSKY_APP_PASSWORD", "").strip()
+    if handle and pw:
+        try:
+            ses = requests.post("https://bsky.social/xrpc/com.atproto.server.createSession", timeout=(5.0, 20.0),
+                                json={"identifier": handle, "password": pw}).json()
+            t = title if len(title) <= 200 else title[:199] + "…"
+            text = f"{t}\n{url}"
+            start = len(text.encode("utf-8")) - len(url.encode("utf-8"))
+            rec = {"$type": "app.bsky.feed.post", "text": text, "langs": ["zh"],
+                   "createdAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                   "facets": [{"index": {"byteStart": start, "byteEnd": start + len(url.encode("utf-8"))},
+                               "features": [{"$type": "app.bsky.richtext.facet#link", "uri": url}]}],
+                   "embed": {"$type": "app.bsky.embed.external", "external": {"uri": url, "title": title[:300],
+                             "description": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html_text))[:280]}}}
+            r = requests.post("https://bsky.social/xrpc/com.atproto.repo.createRecord", timeout=(5.0, 20.0),
+                              headers={"Authorization": f"Bearer {ses['accessJwt']}"},
+                              json={"repo": ses["did"], "collection": "app.bsky.feed.post", "record": rec})
+            log.info("Bluesky 发布返回 %d", r.status_code)
+        except Exception as exc:
+            log.warning("Bluesky 发布失败（%s），不影响发布", exc)
 
 
 def indexnow_ping(urls: list) -> None:
