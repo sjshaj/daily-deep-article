@@ -15,6 +15,7 @@ CSS = """:root{--bg:#f6f3ec;--text:#18181b;--muted:#6b6860;--accent:#b8741e;--bo
 .serif{font-family:"Songti SC","STSong","Noto Serif CJK SC",Georgia,serif}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .mh{padding-bottom:24px;margin-bottom:32px;border-bottom:1px solid var(--border)}
 .eb{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
+.av{display:block;width:64px;height:64px;border-radius:50%;margin-bottom:16px}
 .mh h1{margin:0 0 8px;font-size:30px;font-weight:700;letter-spacing:.04em}.tl{margin:0;font-size:14px;color:var(--muted)}
 .il{list-style:none;padding:0;margin:0}.ii{border-bottom:1px solid var(--border)}
 .lk{display:block;padding:20px 8px;margin:0 -8px;text-decoration:none;color:inherit;border-radius:6px;transition:background .15s ease}
@@ -180,7 +181,7 @@ def rebuild() -> None:
         li = "".join(f'<li class="ii"><a class="lk" href="../p/{html.escape(x.get("slug", x["date"]))}.html"><span class="dt mono">{html.escape(x["date"])}</span><span class="it serif">{html.escape(x["title"])}</span></a></li>' for x in ps)
         inner = (f'<a class="back mono" href="../">← 返回{SITE}</a><header class="ah"><span class="dt mono">{len(ps)} 篇</span><h1 class="serif">{html.escape(t)}</h1></header><ul class="il">{li}</ul>')
         (tdir / f"{_tag_file(t)}.html").write_text(_page(f"{t} · {SITE}", inner, f"t/{quote(_tag_file(t))}.html", f"{SITE}里标记为 {t} 的文章"), "utf-8")
-    head = f'<header class="mh"><div class="eb mono">BLINDSPOT DISPATCH</div><h1 class="serif">{SITE}</h1><p class="tl">{DESC}</p></header>'
+    head = f'<header class="mh"><img class="av" src="avatar.png" width="64" height="64" alt="{SITE}"><div class="eb mono">BLINDSPOT DISPATCH</div><h1 class="serif">{SITE}</h1><p class="tl">{DESC}</p></header>'
     (DOCS / "index.html").write_text(_page(SITE, head + lst), "utf-8")
     urls = [(BASE, posts[0]["date"] if posts else None)] + [(f"{BASE}p/{p.get('slug', p['date'])}.html", p["date"]) for p in posts] + [(f"{BASE}t/{quote(_tag_file(t))}.html", ps[0]["date"]) for t, ps in by_tag.items()]
     sm = "".join(f"<url><loc>{u}</loc>" + (f"<lastmod>{d}</lastmod>" if d else "") + "</url>" for u, d in urls)
