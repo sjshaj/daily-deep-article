@@ -23,6 +23,7 @@ jobs:
           REPLAY_PHASE: ${{ contains(github.event.head_commit.message, 'phase:rerank') && 'rerank' || 'score' }}
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           ZRO_API_KEY: ${{ secrets.ZRO_API_KEY }}
+          HOLLOW_API_KEY: ${{ secrets.HOLLOW_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRIMARY_MODEL: ${{ vars.PRIMARY_MODEL }}
           FALLBACK_MODEL: ${{ vars.FALLBACK_MODEL }}

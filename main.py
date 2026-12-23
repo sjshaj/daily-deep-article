@@ -641,6 +641,32 @@ def zhipu_json(prompt: str) -> dict[str, Any]:
     raise RuntimeError(f"智谱失败: {last}")
 
 
+def hollow_json(prompt: str) -> dict[str, Any]:
+    """Hollow API 中转（new-api）的免费组 gpt-6.2-sol：批量打分首选。第三方中转随时可能失效，失败即交给 Zro/智谱。"""
+    key = os.environ.get("HOLLOW_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("缺少 HOLLOW_API_KEY")
+    last = ""
+    for k in range(2):
+        try:
+            r = requests.post("https://hollow.kz.ci/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 300),
+                              json={"model": os.environ.get("HOLLOW_MODEL", "").strip() or "gpt-6.2-sol", "max_tokens": 16000,
+                                    "response_format": {"type": "json_object"}, "messages": [{"role": "user", "content": prompt}]})
+            if r.status_code == 200:
+                txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (r.json()["choices"][0]["message"].get("content") or "").strip()))
+                data = json.loads(txt)
+                if isinstance(data, dict):
+                    return data
+            last = f"{r.status_code} {r.text[:200]}"
+            if r.status_code in (401, 402, 403):
+                break
+        except Exception as exc:
+            last = str(exc)[:200]
+        log.warning("Hollow 第 %d 次失败: %s", k + 1, last)
+        time.sleep(10)
+    raise RuntimeError(f"Hollow 失败: {last}")
+
+
 def zro_json(prompt: str) -> dict[str, Any]:
     """Zro（MoonMath）免费 DeepSeek V4.1 Flash：批量初筛首选，快且分数拉得开。失败交给智谱兜底。"""
     key = os.environ.get("ZRO_API_KEY", "").strip()
@@ -668,8 +694,8 @@ def zro_json(prompt: str) -> dict[str, Any]:
 
 
 def batch_scorer():
-    """批量打分：Zro 首选，智谱兜底；都没配置时返回 None（退回 Gemini 大批次）。"""
-    fns = [f for f, k in ((zro_json, "ZRO_API_KEY"), (zhipu_json, "ZHIPU_API_KEY")) if os.environ.get(k)]
+    """批量打分：Hollow gpt-6.2-sol → Zro DeepSeek → 智谱 GLM，依次兜底；都没配置时返回 None（退回 Gemini 大批次）。"""
+    fns = [f for f, k in ((hollow_json, "HOLLOW_API_KEY"), (zro_json, "ZRO_API_KEY"), (zhipu_json, "ZHIPU_API_KEY")) if os.environ.get(k)]
     if not fns:
         return None
     def run(prompt: str) -> dict[str, Any]:
