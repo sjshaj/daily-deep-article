@@ -16,6 +16,7 @@ import re
 
 
 def main():
+    os.makedirs("data", exist_ok=True)
     reg = recall.load_registry()
     for s in reg["sources"]:
         if s["type"] in ("hf_papers", "hn_algolia"):
@@ -55,6 +56,7 @@ def main():
         fl = [i for i in filtered]
         if fl:
             rep += ["", "规则过滤：" + "；".join(f"{i['title'][:40]}（{i['reason']}）" for i in fl[:40])]
+        open("replay_report.md", "w", encoding="utf-8").write("\n".join(rep) + "\n")  # 每天落盘，中途失败也有前几天结果
     rep += ["", "## 重点事件去向", "", "| 事件 | 来源 | 首次入库 | 批次分 | 复评分 | 最终状态 |", "|---|---|---|---|---|---|"]
     for name, pat in WATCH.items():
         hits = [r for r in ledger.values() if re.search(pat, r["title"], re.I)]

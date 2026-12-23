@@ -341,7 +341,8 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str], deadline: 
     return deduped
 
 
-_THINK_FALLBACK: set[str] = set()  # 不接受 thinking_budget 的模型，改用 thinking_level
+_THINK_FALLBACK: set[str] = set()
+_DAY_EXHAUSTED: set[str] = set()  # 当天免费额度用完的模型，本次运行不再尝试  # 不接受 thinking_budget 的模型，改用 thinking_level
 
 
 def _thinking(model: str, budget: int) -> Any:
@@ -379,7 +380,10 @@ class _AllOverloaded(Exception):
 def _call_gemini_round(client: genai.Client, prompt: str, temp: float, max_tokens: int, thinking_budget: int) -> dict[str, Any]:
     last_err: Exception | None = None
     all_overloaded = True
-    for model in (PRIMARY_MODEL, FALLBACK_MODEL):
+    models = [m for m in (PRIMARY_MODEL, FALLBACK_MODEL) if m not in _DAY_EXHAUSTED]
+    if not models:
+        raise RuntimeError("主备模型今日免费额度均已用完（PerDay 429）")
+    for model in models:
         attempt, overloaded = 0, 0
         while attempt < 2:
             try:
@@ -404,6 +408,11 @@ def _call_gemini_round(client: genai.Client, prompt: str, temp: float, max_token
                     log.warning("模型 %s 不接受 thinking_budget，改用 thinking_level 重试", model)
                     _THINK_FALLBACK.add(model)
                     continue  # 不计入重试次数
+                if "PerDay" in msg:
+                    log.warning("模型 %s 今日免费额度已用完，换下一个模型", model)
+                    _DAY_EXHAUSTED.add(model)
+                    last_err, all_overloaded = exc, False
+                    break
                 log.warning("模型 %s 第 %d 次失败: %s", model, attempt + 1, exc)
                 last_err = exc
                 attempt += 1

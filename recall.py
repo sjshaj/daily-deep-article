@@ -209,7 +209,23 @@ def f_hn(s, src, now):
     return out
 
 
-FETCHERS = {"rss": f_rss, "techmeme": f_techmeme, "html_list": f_html_list, "hf_papers": f_hf_papers,
+def f_hn_site(s, src, now):
+    """无 RSS 且挡爬虫的官网：用 HN 按 URL 域名检索被提交过的页面（不设分数门槛），拿到真实 URL 与日期。"""
+    lo = int((now - timedelta(days=src.get("days_back", 8))).timestamp())
+    r = s.get("https://hn.algolia.com/api/v1/search_by_date", params={"query": src["domain"], "restrictSearchableAttributes": "url", "tags": "story",
+              "hitsPerPage": 50, "numericFilters": f"created_at_i>={lo},created_at_i<={int(now.timestamp())}"}, timeout=(5, 15))
+    r.raise_for_status()
+    out, seen = [], set()
+    for h in sorted(r.json().get("hits", []), key=lambda h: h.get("created_at_i", 0)):
+        url = h.get("url") or ""
+        if src["domain"] not in host_of(url) or canonical(url) in seen:
+            continue
+        seen.add(canonical(url))
+        out.append(_mk(src, h.get("title") or url, url, _iso(h.get("created_at")), h.get("title") or "", ""))
+    return out
+
+
+FETCHERS = {"hn_site": f_hn_site, "rss": f_rss, "techmeme": f_techmeme, "html_list": f_html_list, "hf_papers": f_hf_papers,
             "github_org": f_github_org, "hf_org": f_hf_org, "hn_algolia": f_hn}
 
 

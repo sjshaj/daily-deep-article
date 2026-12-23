@@ -9,8 +9,8 @@ import requests, trafilatura
 import recall
 
 log = logging.getLogger(__name__)
-BATCH, RERANK_N = 10, 12
-TEXT_CHARS, MIN_FULLTEXT = 1800, 400
+BATCH, RERANK_N, MAX_BATCHES = 40, 12, 5   # Gemini 免费层每模型每天 20 次，批次要大、次数要少
+TEXT_CHARS, MIN_FULLTEXT = 1000, 400
 THRESHOLD, DEFER_AT = 3.2, 3.8
 W = {"impact": 0.45, "novelty": 0.30, "durability": 0.25}
 CATEGORIES = ["新模型发布", "架构/训练/推理突破", "重要开源", "定价/配额/API变更", "产品与Agent能力", "安全与行业大事", "高价值论文", "其他"]
@@ -161,6 +161,12 @@ def run(fresh: list[dict], ledger: dict[str, dict], history: list[dict], now: da
     deferred = [r for r in deferred if r.get("status") == "deferred"]
     for r in deferred:
         r["waiting_days"] = r.get("waiting_days", 0) + 1
+    tier_rank = {"official": 0, "paper": 1, "aggregator": 2}
+    fresh.sort(key=lambda i: (tier_rank.get(i["tier"], 3), i["published"]), reverse=False)
+    cap = BATCH * MAX_BATCHES
+    if len(fresh) > cap:
+        log.warning("新条目 %d 条超过单次评估上限 %d，其余 %d 条不入台账，留待下次", len(fresh), cap, len(fresh) - cap)
+        fresh[:] = fresh[:cap]
     fetch_texts(fresh, reg, text_cache)
     score_batches(fresh, history, now, llm)
     for it in fresh:
@@ -174,7 +180,13 @@ def run(fresh: list[dict], ledger: dict[str, dict], history: list[dict], now: da
             r["text"] = r.get("excerpt") or r.get("summary", "")
     if not pool:
         return {"topics": [], "pool": [], "fresh": fresh, "decision": "无候选"}
-    out = rerank(pool, history, now, llm)
+    try:
+        out = rerank(pool, history, now, llm)
+    except Exception as exc:
+        log.warning("复评失败，今日轮空：%s", exc)
+        for it in pool:
+            it.setdefault("final", it.get("total", 0.0))
+        return {"topics": [], "pool": pool, "fresh": fresh, "decision": f"复评失败：{str(exc)[:80]}"}
     best = out["topics"][0]["score"] if out["topics"] else 0
     if best < THRESHOLD:
         out["topics"] = []

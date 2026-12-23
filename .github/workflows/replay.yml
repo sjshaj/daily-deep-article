@@ -2,6 +2,7 @@ name: Replay screening (branch only)
 on:
   push:
     branches: [refactor-recall]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
