@@ -144,7 +144,7 @@ def _feed(posts: list) -> str:
     for p in posts[:20]:
         url = f"{BASE}p/{p.get('slug', p['date'])}.html"
         cats = "".join(f"<category>{html.escape(t.lstrip('#'))}</category>" for t in _tags(p))
-        body = _body(p["html"]).replace("]]>", "]]]]><![CDATA[>")
+        body = (_body(p["html"]) + f'<p>原文：<a href="{url}">{url}</a> · 每日更新：<a href="{TG_URL}">Telegram 频道</a></p>').replace("]]>", "]]]]><![CDATA[>")
         items.append(f"<item><title>{html.escape(p['title'])}</title><link>{url}</link><guid isPermaLink=\"true\">{url}</guid>"
                      f"<pubDate>{_rfc822(p)}</pubDate>{cats}<description><![CDATA[{body}]]></description></item>")
     last = _rfc822(posts[0]) if posts else ""

@@ -823,7 +823,7 @@ def _nostr_post(title: str, html_text: str, url: str) -> None:
         return
     meta = {"name": "盲区通信", "about": "无关热搜，每天只寄出一则认知盲区 https://guji.dpdns.org/ Telegram：https://t.me/guji_ai_daily", "website": "https://guji.dpdns.org/", "picture": "https://guji.dpdns.org/avatar.png", "bot": True}
     _nostr_send(_nostr_event(sk, 0, json.dumps(meta, ensure_ascii=False), []))  # 资料卡，可替换事件，每次覆盖无害
-    ev = _nostr_event(sk, 1, f"{title}\n\n{url}", [["r", url], ["t", "ai"], ["t", "robotics"]])
+    ev = _nostr_event(sk, 1, f"{title}\n\n{url}\n\n每日更新：https://t.me/guji_ai_daily", [["r", url], ["t", "ai"], ["t", "robotics"]])
     log.info("Nostr 已发到 %d 个中继", _nostr_send(ev))
 
 
@@ -913,7 +913,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
         try:
             r = requests.post(f"{minst}/api/v1/statuses", timeout=(5.0, 20.0),
                               headers={"Authorization": f"Bearer {mtoken}", "Idempotency-Key": url},
-                              data={"status": f"{title[:400]}\n\n{url}", "language": "zh", "visibility": "public"})
+                              data={"status": f"{title[:380]}\n\n{url}\n\n每日更新：https://t.me/guji_ai_daily", "language": "zh", "visibility": "public"})
             log.info("Mastodon 发布返回 %d", r.status_code)
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
@@ -927,13 +927,17 @@ def crosspost(title: str, html_text: str, url: str) -> None:
         try:
             ses = requests.post("https://bsky.social/xrpc/com.atproto.server.createSession", timeout=(5.0, 20.0),
                                 json={"identifier": handle, "password": pw}).json()
-            t = title if len(title) <= 200 else title[:199] + "…"
-            text = f"{t}\n{url}"
-            start = len(text.encode("utf-8")) - len(url.encode("utf-8"))
+            tg = "https://t.me/guji_ai_daily"
+            t = title if len(title) <= 150 else title[:149] + "…"
+            text = f"{t}\n{url}\nTelegram：{tg}"
+            start = len(f"{t}\n".encode("utf-8"))
+            tg_start = len(text.encode("utf-8")) - len(tg.encode("utf-8"))
             rec = {"$type": "app.bsky.feed.post", "text": text, "langs": ["zh"],
                    "createdAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                    "facets": [{"index": {"byteStart": start, "byteEnd": start + len(url.encode("utf-8"))},
-                               "features": [{"$type": "app.bsky.richtext.facet#link", "uri": url}]}],
+                               "features": [{"$type": "app.bsky.richtext.facet#link", "uri": url}]},
+                              {"index": {"byteStart": tg_start, "byteEnd": tg_start + len(tg.encode("utf-8"))},
+                               "features": [{"$type": "app.bsky.richtext.facet#link", "uri": tg}]}],
                    "embed": {"$type": "app.bsky.embed.external", "external": {"uri": url, "title": title[:300],
                              "description": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html_text))[:280]}}}
             r = requests.post("https://bsky.social/xrpc/com.atproto.repo.createRecord", timeout=(5.0, 20.0),
