@@ -35,7 +35,7 @@ blockquote{margin:1.4em 0;padding-left:1em;border-left:2px solid var(--accent);c
 def _page(title: str, inner: str, path: str = "", desc: str = DESC, ld: dict = None) -> str:
     return (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<meta name="google-site-verification" content="obnjoAHvD_1hBw6oSc_TMYyZsF5TaL0fxFXZeg011oI">'
-            f'<link rel="canonical" href="{BASE}{path}"><meta name="description" content="{html.escape(desc)}">'
+            f'<link rel="canonical" href="{BASE}{path}"><link rel="alternate" type="application/rss+xml" title="{SITE}" href="{BASE}feed.xml"><meta name="description" content="{html.escape(desc)}">'
             f'<meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e0f12" media="(prefers-color-scheme: dark)">'
             f'<meta property="og:site_name" content="{SITE}"><meta property="og:title" content="{html.escape(title)}"><meta property="og:url" content="{BASE}{path}">'
             + (f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": SITE, "alternateName": "BLINDSPOT DISPATCH", "url": BASE}, ensure_ascii=False)}</script>' if not path else '')
@@ -123,6 +123,32 @@ def _article_ld(p: dict) -> dict:
     return ld
 
 
+def _rfc822(p: dict) -> str:
+    from datetime import datetime
+    iso = _iso(p)
+    try:
+        d = datetime.fromisoformat(iso if "T" in iso else iso + "T09:00:00+08:00")
+    except ValueError:
+        return ""
+    return d.strftime("%a, %d %b %Y %H:%M:%S %z")
+
+
+def _feed(posts: list) -> str:
+    """RSS 2.0，最近 20 篇，全文。"""
+    items = []
+    for p in posts[:20]:
+        url = f"{BASE}p/{p.get('slug', p['date'])}.html"
+        cats = "".join(f"<category>{html.escape(t.lstrip('#'))}</category>" for t in _tags(p))
+        body = _body(p["html"]).replace("]]>", "]]]]><![CDATA[>")
+        items.append(f"<item><title>{html.escape(p['title'])}</title><link>{url}</link><guid isPermaLink=\"true\">{url}</guid>"
+                     f"<pubDate>{_rfc822(p)}</pubDate>{cats}<description><![CDATA[{body}]]></description></item>")
+    last = _rfc822(posts[0]) if posts else ""
+    return (f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>'
+            f'<title>{SITE}</title><link>{BASE}</link><description>{html.escape(DESC)}</description><language>zh-CN</language>'
+            f'<atom:link href="{BASE}feed.xml" rel="self" type="application/rss+xml"/><lastBuildDate>{last}</lastBuildDate>'
+            + "".join(items) + "</channel></rss>\n")
+
+
 def rebuild() -> None:
     posts = []
     for f in sorted((DOCS / "posts").glob("*.json"), reverse=True):
@@ -157,6 +183,7 @@ def rebuild() -> None:
     urls = [(BASE, posts[0]["date"] if posts else None)] + [(f"{BASE}p/{p.get('slug', p['date'])}.html", p["date"]) for p in posts] + [(f"{BASE}t/{quote(_tag_file(t))}.html", ps[0]["date"]) for t, ps in by_tag.items()]
     sm = "".join(f"<url><loc>{u}</loc>" + (f"<lastmod>{d}</lastmod>" if d else "") + "</url>" for u, d in urls)
     (DOCS / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{sm}</urlset>\n', "utf-8")
+    (DOCS / "feed.xml").write_text(_feed(posts), "utf-8")
     (DOCS / f"{INDEXNOW_KEY}.txt").write_text(INDEXNOW_KEY, "utf-8")
     (DOCS / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {BASE}sitemap.xml\n", "utf-8")
 
