@@ -27,6 +27,7 @@ HIGH_SIGNAL_FEEDS = [
     ("OpenAI News", "https://openai.com/news/rss.xml"),
     ("HuggingFace Blog", "https://huggingface.co/blog/feed.xml"),
     ("Ahead of AI", "https://magazine.sebastianraschka.com/feed"),
+    ("Anthropic News", "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml"),
     ("Anthropic Research", "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml"),
     ("Anthropic Engineering", "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml"),
 ]
@@ -640,6 +641,7 @@ def main() -> None:
         f"近期已写标题：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
         "请从候选列表中按优先级给出最多 3 个选题方案（拒绝纯融资通稿、口水新闻、过时旧文和无实质内容的小仓库；若全部无实质进展则 skip）。\n"
         "硬性规则：直接剔除所有客户案例、企业落地宣传和合作通稿（包括某公司用某模型提效、某企业接入/部署、战略合作、产品商业化推广等），无论来自哪家机构都不得入选；只保留三类：新模型发布、底层架构/算法突破、真机工程进展。\n"
+        "头部实验室新模型优先：OpenAI、Anthropic、Google DeepMind、Meta、DeepSeek、Qwen 等官方发布的新模型或旗舰升级（含以计划/项目/产品形式推出、标题为 Introducing/发布 某新模型或新能力的官方帖，如新的 GPT/Claude/Gemini 版本），近 7 天内且近期标题未写过的，排在第一位；这类官方发布不算合作通稿，即使摘要提到企业或合作伙伴也不得剔除。涉及机器人/具身能力的新模型优先于纯文本能力。\n"
         "第三方实测（source 以“第三方实测雷达”开头、kind=第三方实测 的候选）从严：只有摘要里写明具体测试过程（测什么、怎么测、和谁对比）并给出样本数据（样本数/题目数/成功率等具体数字）的才准入围；只有观感、截图转述、标题党、没有样本数的一律剔除。\n"
         "每个选题方案只对应一个具体、窄的技术问题（focus，30 字内，例如“MoE 推理时的 KV 缓存压缩”，不要写“本周大模型进展”这种宽题目）。"
         "一个方案可以包含 1-4 条候选（items），可以来自不同机构，前提是它们确实在讲同一个技术问题、放在一起能把这个问题讲得更透；只有一条够好就只放一条，不要为凑数硬拼。以质量为准，优先最近发布、最具实质技术/工程推进、能补齐长期未更新板块的。\n"
