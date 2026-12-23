@@ -20,6 +20,7 @@ jobs:
       - name: Replay
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REPLAY_PHASE: ${{ contains(github.event.head_commit.message, 'phase:rerank') && 'rerank' || 'score' }}
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRIMARY_MODEL: ${{ vars.PRIMARY_MODEL }}
@@ -28,5 +29,5 @@ jobs:
       - name: Save report
         if: always()
         run: |
-          git add -A replay_report.md data/replay_ledger.jsonl || true
+          git add -A replay_report.md data/replay_ledger.jsonl data/replay_scores.json || true
           git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "replay report [skip ci]" && git push || true

@@ -34,11 +34,51 @@ def main():
     for k, h in sorted(health.items()):
         rep.append(f"| {k} | {h['count']} | {h['newest'][:10]} | {('⚠ ' + (h['error'] or str(h['age_days']) + ' 天未更新')) if h['alert'] else ''} |")
     all_totals = []
+    phase = os.environ.get("REPLAY_PHASE", "full")
+    score_file = "data/replay_scores.json"
+    if phase == "score":
+        # 第一阶段：只用智谱给每天的新条目打分并缓存（新颖度对照真实已发历史），不调用 Gemini
+        scores, seen_keys = {}, {}
+        for d in DAYS:
+            now = datetime.fromisoformat(d + "T01:23:00+00:00")
+            real_hist = [h for h in hist_all if h["date"] < d]
+            seen = {h["url"] for h in real_hist} | {u for h in real_hist for u in h.get("urls", [])}
+            fresh, filtered, _ = recall.recall(reg, now, seen_keys, raw=raw, extra_seen=seen)
+            for it in filtered:
+                seen_keys[it["key"]] = it
+            fresh = fresh[: screen.BATCH * screen.MAX_BATCHES]
+            screen.fetch_texts(fresh, reg, cache)
+            screen.score_batches(fresh, real_hist, now, zhipu_json, size=screen.BATCH)
+            for it in fresh:
+                seen_keys[it["key"]] = it
+                scores[it["key"]] = {k: it.get(k) for k in ("scores", "total", "category", "reason", "event", "text", "text_fallback", "official_url", "lead_only")}
+                if scores[it["key"]]["text"]:
+                    scores[it["key"]]["text"] = scores[it["key"]]["text"][:1500]
+            log.info("%s：新条目 %d，打分失败 %d", d, len(fresh), sum(1 for i in fresh if not i.get("scores")))
+            json.dump(scores, open(score_file, "w", encoding="utf-8"), ensure_ascii=False)
+        print(f"智谱打分完成，共 {len(scores)} 条，已缓存 {score_file}")
+        return
+    if phase == "rerank":
+        cached = json.load(open(score_file, encoding="utf-8"))
+        def _from_cache(items, history, now, llm, size=0, fallback=None):
+            for it in items:
+                c = cached.get(it["key"])
+                if c:
+                    it.update({k: v for k, v in c.items() if v is not None})
+                else:
+                    it.update(scores=None, total=0.0, reason="未在第一阶段打分")
+        screen.score_batches = _from_cache
+        def _fetch_from_cache(items, reg, cache=None):
+            for it in items:
+                c = cached.get(it["key"]) or {}
+                it.update(text=c.get("text") or it.get("summary", ""), text_fallback=c.get("text_fallback", True),
+                          official_url=c.get("official_url"), lead_only=c.get("lead_only"))
+        screen.fetch_texts = _fetch_from_cache
     for d in DAYS:
         now = datetime.fromisoformat(d + "T01:23:00+00:00")
         seen = {h["url"] for h in history} | {u for h in history for u in h.get("urls", [])}
         fresh, filtered, _ = recall.recall(reg, now, ledger, raw=raw, extra_seen=seen)
-        out = screen.run(fresh, ledger, history, now, reg, llm, text_cache=cache, batch_llm=zhipu_json if os.environ.get("ZHIPU_API_KEY") else None)
+        out = screen.run(fresh, ledger, history, now, reg, llm, text_cache=cache, batch_llm=zhipu_json)
         used = set()
         if out["topics"]:
             t = out["topics"][0]
