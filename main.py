@@ -788,6 +788,87 @@ def send_pending(path: str) -> None:
             crosspost(data["title"], html_text, urls[0])
 
 
+NOSTR_RELAYS = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://relay.nostr.band"]
+
+
+def _nostr_event(sk_hex: str, kind: int, content: str, tags: list) -> dict:
+    import hashlib, coincurve
+    sk = coincurve.PrivateKey(bytes.fromhex(sk_hex))
+    pub = sk.public_key_xonly.format().hex()
+    ev = {"pubkey": pub, "created_at": int(time.time()), "kind": kind, "tags": tags, "content": content}
+    ser = json.dumps([0, pub, ev["created_at"], kind, tags, content], separators=(",", ":"), ensure_ascii=False)
+    ev["id"] = hashlib.sha256(ser.encode("utf-8")).hexdigest()
+    ev["sig"] = sk.sign_schnorr(bytes.fromhex(ev["id"])).hex()
+    return ev
+
+
+def _nostr_send(ev: dict) -> int:
+    import websocket
+    ok = 0
+    for relay in NOSTR_RELAYS:
+        try:
+            ws = websocket.create_connection(relay, timeout=10)
+            ws.send(json.dumps(["EVENT", ev], ensure_ascii=False))
+            resp = ws.recv()
+            ws.close()
+            ok += '"OK"' in resp and "true" in resp
+        except Exception as exc:
+            log.info("Nostr 中继 %s 失败: %s", relay, exc)
+    return ok
+
+
+def _nostr_post(title: str, html_text: str, url: str) -> None:
+    sk = os.environ.get("NOSTR_SECRET_HEX", "").strip()
+    if not sk:
+        return
+    meta = {"name": "盲区通信", "about": "无关热搜，每天只寄出一则认知盲区 https://guji.dpdns.org/", "website": "https://guji.dpdns.org/", "bot": True}
+    _nostr_send(_nostr_event(sk, 0, json.dumps(meta, ensure_ascii=False), []))  # 资料卡，可替换事件，每次覆盖无害
+    ev = _nostr_event(sk, 1, f"{title}\n\n{url}", [["r", url], ["t", "ai"], ["t", "robotics"]])
+    log.info("Nostr 已发到 %d 个中继", _nostr_send(ev))
+
+
+def _telegraph_nodes(html_text: str, url: str) -> list:
+    import html as _h
+    s = re.sub(r"^\s*<b>[^<]*</b>\s*", "", html_text.strip())
+    s = re.sub(r"(?:\s*#[\w\u4e00-\u9fff]+)+\s*$", "", s)
+    nodes = []
+    for para in [x for x in re.split(r"\n{2,}", s) if x.strip()]:
+        kids, pos = [], 0
+        for m in re.finditer(r'<a [^>]*href="([^"]+)"[^>]*>(.*?)</a>', para, flags=re.S):
+            kids.append(_h.unescape(re.sub(r"<[^>]+>", "", para[pos:m.start()])))
+            kids.append({"tag": "a", "attrs": {"href": _h.unescape(m.group(1))}, "children": [_h.unescape(re.sub(r"<[^>]+>", "", m.group(2)))]})
+            pos = m.end()
+        kids.append(_h.unescape(re.sub(r"<[^>]+>", "", para[pos:])))
+        kids = [k for k in kids if k]
+        if kids:
+            nodes.append({"tag": "p", "children": kids})
+    nodes.append({"tag": "p", "children": ["原文：", {"tag": "a", "attrs": {"href": url}, "children": [url]}]})
+    return nodes
+
+
+def _telegraph_post(title: str, html_text: str, url: str) -> None:
+    tok = os.environ.get("TELEGRAPH_TOKEN", "").strip()
+    if not tok:
+        return
+    r = requests.post("https://api.telegra.ph/createPage", timeout=(5.0, 20.0), data={
+        "access_token": tok, "title": title[:256], "author_name": "盲区通信", "author_url": url,
+        "content": json.dumps(_telegraph_nodes(html_text, url), ensure_ascii=False)})
+    d = r.json()
+    log.info("Telegraph 返回 %s %s", d.get("ok"), d.get("result", {}).get("url") if d.get("ok") else d.get("error"))
+
+
+def _tumblr_post(title: str, html_text: str, url: str) -> None:
+    keys = [os.environ.get(k, "").strip() for k in ("TUMBLR_CONSUMER_KEY", "TUMBLR_CONSUMER_SECRET", "TUMBLR_OAUTH_TOKEN", "TUMBLR_OAUTH_SECRET", "TUMBLR_BLOG")]
+    if not all(keys):
+        return
+    from requests_oauthlib import OAuth1
+    desc = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", re.sub(r"^\s*<b>[^<]*</b>", "", html_text)))[:300]
+    r = requests.post(f"https://api.tumblr.com/v2/blog/{keys[4]}/post", timeout=(5.0, 20.0),
+                      auth=OAuth1(keys[0], keys[1], keys[2], keys[3]),
+                      data={"type": "link", "url": url, "title": title, "description": desc, "tags": "AI,机器人,大模型,盲区通信"})
+    log.info("Tumblr 返回 %d", r.status_code)
+
+
 def websub_ping() -> None:
     """通知 WebSub 中转站 feed.xml 更新，订阅了 RSS 的阅读器（Feedly、Inoreader 等）随即收到推送。"""
     import site_builder
@@ -835,6 +916,11 @@ def crosspost(title: str, html_text: str, url: str) -> None:
             log.info("Mastodon 发布返回 %d", r.status_code)
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
+    for fn in (_nostr_post, _telegraph_post, _tumblr_post):
+        try:
+            fn(title, html_text, url)
+        except Exception as exc:
+            log.warning("%s 失败（%s），不影响发布", fn.__name__, exc)
     handle, pw = os.environ.get("BSKY_HANDLE", "").strip(), os.environ.get("BSKY_APP_PASSWORD", "").strip()
     if handle and pw:
         try:
