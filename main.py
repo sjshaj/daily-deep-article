@@ -607,6 +607,17 @@ def write_article(client: genai.Client, cands: list[dict[str, str]], pick: dict[
 
 
 
+def send_private(text: str) -> None:
+    """只发给 TELEGRAM_CHAT_ID 里的私聊（正数 id），不发频道。"""
+    tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    ids = [x.strip() for x in os.environ.get("TELEGRAM_CHAT_ID", "").split(",") if x.strip().isdigit()]
+    for cid in ids:
+        try:
+            requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": cid, "text": text[:4000], "disable_web_page_preview": True}, timeout=15)
+        except Exception as exc:
+            log.warning("私聊告警发送失败: %s", exc)
+
+
 def main() -> None:
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         raise RuntimeError("缺少 GEMINI_API_KEY")
@@ -621,60 +632,44 @@ def main() -> None:
     recent_titles = [x.get("title", "") for x in history[-RECENT_DEDUP:] if x.get("title")]
 
     seen = {x["url"].strip() for x in history if x.get("url")} | {str(u).strip() for x in history for u in (x.get("urls") or [])}
-    candidates = collect_candidates(seen, recent_titles)
-    if not candidates:
-        return log.info("无新增候选，静默结束。")
+    import recall, screen
+    now_utc = datetime.now(timezone.utc)
+    reg = recall.load_registry()
+    ledger = recall.load_ledger()
+    fresh, filtered, health = recall.recall(reg, now_utc, ledger, extra_seen=seen)
+    log.info("召回：新条目 %d，规则过滤 %d，台账已有 %d", len(fresh), len(filtered), len(ledger))
+    alerts = [f"{k}: {h['error'] or str(h['age_days']) + ' 天未更新'}" for k, h in health.items() if h["alert"]]
+    if alerts:
+        log.warning("信源告警: %s", "；".join(alerts))
+        send_private("盲区通信信源告警\n" + "\n".join(alerts))
 
     client = genai.Client()
+    llm = lambda prompt: call_gemini_json(client, prompt, temp=0.2, max_tokens=16384, thinking_budget=0)
+    out = screen.run(fresh, ledger, history, now_utc, reg, llm)
+    log.info("初筛：%s", out["decision"])
     pillars = tech_tree.get("pillars", {})
-    pillar_status = {k: {"name": v.get("name"), "last_updated": v.get("last_updated")} for k, v in pillars.items()}
-    compact = [{"source": c["source"], "title": c["title"], "url": c["url"], "published": c.get("published", ""), "summary": c["summary"]} for c in candidates]
-    # 第三方实测雷达给的是摘要短句，初筛需要看到更多正文才能判断有没有测试过程和样本数据
-    for c, x in zip(candidates, compact):
-        if c.get("kind") == EVAL_KIND:
-            x["kind"] = EVAL_KIND
-            x["summary"] = clean_text(c.get("raw_passage") or c["summary"], 900)
-
-    screen = call_gemini_json(client, (
-        f"今天是 {today}。你是专注于【AI 大模型与非 LLM 流派（如世界模型/JEPA）+ 物理机器人（具身智能）】的前沿认知主编。\n"
-        f"当前技术树各板块上次更新时间：{json.dumps(pillar_status, ensure_ascii=False)}。\n"
-        f"近期已写标题：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
-        "请从候选列表中按优先级给出最多 3 个选题方案（拒绝纯融资通稿、口水新闻、过时旧文和无实质内容的小仓库；若全部无实质进展则 skip）。\n"
-        "硬性规则：直接剔除所有客户案例、企业落地宣传和合作通稿（包括某公司用某模型提效、某企业接入/部署、战略合作、产品商业化推广等），无论来自哪家机构都不得入选；只保留三类：新模型发布、底层架构/算法突破、真机工程进展。\n"
-        "头部实验室新模型优先：OpenAI、Anthropic、Google DeepMind、Meta、DeepSeek、Qwen 等官方发布的新模型或旗舰升级（含以计划/项目/产品形式推出、标题为 Introducing/发布 某新模型或新能力的官方帖，如新的 GPT/Claude/Gemini 版本），近 7 天内且近期标题未写过的，排在第一位；这类官方发布不算合作通稿，即使摘要提到企业或合作伙伴也不得剔除。涉及机器人/具身能力的新模型优先于纯文本能力。\n"
-        "第三方实测（source 以“第三方实测雷达”开头、kind=第三方实测 的候选）从严：只有摘要里写明具体测试过程（测什么、怎么测、和谁对比）并给出样本数据（样本数/题目数/成功率等具体数字）的才准入围；只有观感、截图转述、标题党、没有样本数的一律剔除。\n"
-        "每个选题方案只对应一个具体、窄的技术问题（focus，30 字内，例如“MoE 推理时的 KV 缓存压缩”，不要写“本周大模型进展”这种宽题目）。"
-        "一个方案可以包含 1-4 条候选（items），可以来自不同机构，前提是它们确实在讲同一个技术问题、放在一起能把这个问题讲得更透；只有一条够好就只放一条，不要为凑数硬拼。以质量为准，优先最近发布、最具实质技术/工程推进、能补齐长期未更新板块的。\n"
-        "每个方案同时输出 1-2 个简短中文关键词（每个不超过 15 字）用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
-        f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"topics":[{"focus":"具体技术问题","items":["原样URL1","原样URL2"],"target_pillar":"板块英文key","verify_queries":["词1","词2"],"model_name":"若本方案讲的是某个新模型，填带版本号的模型名，否则填空字符串"}]}（topics 按优先级排序，最多 3 个）'
-    ), temp=0.2, max_tokens=8192, thinking_budget=0)
-    if screen.get("skip") is True:
-        return log.info("初筛轮空: %s", screen.get("reason"))
-
-    picks = screen.get("topics") or screen.get("candidates")
-    if not isinstance(picks, list):
-        picks = [screen] if screen.get("selected_url") or screen.get("items") else []
-    by_url = {x["url"]: x for x in candidates}
     shortlist = []
-    for pk in picks:
-        if not isinstance(pk, dict):
-            continue
-        urls = pk.get("items") if isinstance(pk.get("items"), list) else [pk.get("selected_url")]
-        items, seen_u = [], set()
-        for u in urls:
-            u = str(u or "").strip()
-            if u in by_url and u not in seen_u:
-                seen_u.add(u)
-                items.append(by_url[u])
-        if items:
-            shortlist.append((items[:MAX_ITEMS_PER_TOPIC], pk))
-        if len(shortlist) >= MAX_TRIES:
-            break
-    if not shortlist:
-        return log.info("初筛未匹配到有效 URL，轮空。")
+    for t in out["topics"]:
+        items = []
+        for m in t["members"]:
+            c = dict(m)
+            if c.get("official_url"):
+                c["url"] = c["official_url"]
+            c["source"] = m.get("org") or m["source"]
+            items.append(c)
+        shortlist.append((items[:MAX_ITEMS_PER_TOPIC], t))
     for i, (items, pk) in enumerate(shortlist, 1):
-        log.info("初筛入围 %d: 【%s】%s", i, pk.get("focus") or "", " || ".join(f"{c['title']} | {c['url']}" for c in items))
+        log.info("复评入围 %d（%.2f）: 【%s】%s", i, pk["score"], pk.get("focus") or "", " || ".join(f"{c['title']} | {c['url']}" for c in items))
+
+    def _close(used_keys: set, tag: str) -> None:
+        screen.finalize(ledger, out.get("fresh", fresh), filtered, out.get("pool", []), used_keys, now_utc, tag)
+        recall.save_ledger(ledger, now_utc)
+        Path("audit").mkdir(exist_ok=True)
+        Path(f"audit/{today}.md").write_text(screen.audit_md(now_utc, health, filtered, out.get("fresh", fresh), out.get("pool", []), tag, ledger), "utf-8")
+
+    if not shortlist:
+        _close(set(), out["decision"])
+        return log.info("今日轮空：%s", out["decision"])
 
     res, used_items, allowed_urls, target_pillar = None, [], set(), ""
     for i, (items, pick) in enumerate(shortlist, 1):
@@ -696,7 +691,9 @@ def main() -> None:
         target_pillar = resolve_pillar_key(str(pick.get("target_pillar") or ""), pillars)
         break
     if res is None:
+        _close(set(), "入围方案写作全部失败，轮空")
         return log.info("入围的 %d 个方案全部失败，今日轮空。", len(shortlist))
+    _close({c["key"] for c in used_items if c.get("key")}, f"{today} 入选：{used_items[0]['title']}")
     cand = used_items[0]
 
     title = str(res.get("title") or "").strip()

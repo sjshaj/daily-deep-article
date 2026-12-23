@@ -1,0 +1,30 @@
+name: Replay screening (branch only)
+on:
+  push:
+    branches: [refactor-recall]
+permissions:
+  contents: write
+jobs:
+  replay:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - run: pip install -r requirements.txt
+      - name: Replay
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRIMARY_MODEL: ${{ vars.PRIMARY_MODEL }}
+          FALLBACK_MODEL: ${{ vars.FALLBACK_MODEL }}
+        run: python replay.py
+      - name: Save report
+        if: always()
+        run: |
+          git add -A replay_report.md data/replay_ledger.jsonl || true
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "replay report [skip ci]" && git push || true
