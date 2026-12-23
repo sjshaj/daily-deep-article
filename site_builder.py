@@ -145,7 +145,7 @@ def _feed(posts: list) -> str:
     last = _rfc822(posts[0]) if posts else ""
     return (f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>'
             f'<title>{SITE}</title><link>{BASE}</link><description>{html.escape(DESC)}</description><language>zh-CN</language>'
-            f'<atom:link href="{BASE}feed.xml" rel="self" type="application/rss+xml"/><lastBuildDate>{last}</lastBuildDate>'
+            f'<atom:link href="{BASE}feed.xml" rel="self" type="application/rss+xml"/><atom:link href="https://pubsubhubbub.appspot.com/" rel="hub"/><lastBuildDate>{last}</lastBuildDate>'
             + "".join(items) + "</channel></rss>\n")
 
 

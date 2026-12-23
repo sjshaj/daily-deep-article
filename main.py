@@ -783,8 +783,20 @@ def send_pending(path: str) -> None:
     if link:
         urls = re.findall(r'href="([^"]+)"', link)
         indexnow_ping(urls)
+        websub_ping()
         if urls and data.get("title"):
             crosspost(data["title"], html_text, urls[0])
+
+
+def websub_ping() -> None:
+    """通知 WebSub 中转站 feed.xml 更新，订阅了 RSS 的阅读器（Feedly、Inoreader 等）随即收到推送。"""
+    import site_builder
+    try:
+        r = requests.post("https://pubsubhubbub.appspot.com/", timeout=(5.0, 15.0),
+                          data={"hub.mode": "publish", "hub.url": f"{site_builder.BASE}feed.xml"})
+        log.info("WebSub 通知返回 %d", r.status_code)
+    except Exception as exc:
+        log.warning("WebSub 通知失败（%s），不影响发布", exc)
 
 
 def _tg_to_md(html_text: str, title: str) -> str:
@@ -814,6 +826,15 @@ def crosspost(title: str, html_text: str, url: str) -> None:
             log.info("dev.to 同步返回 %d %s", r.status_code, (r.json().get("url") if r.ok else r.text[:200]))
         except Exception as exc:
             log.warning("dev.to 同步失败（%s），不影响发布", exc)
+    mtoken, minst = os.environ.get("MASTODON_TOKEN", "").strip(), os.environ.get("MASTODON_INSTANCE", "https://mastodon.social").strip().rstrip("/")
+    if mtoken:
+        try:
+            r = requests.post(f"{minst}/api/v1/statuses", timeout=(5.0, 20.0),
+                              headers={"Authorization": f"Bearer {mtoken}", "Idempotency-Key": url},
+                              data={"status": f"{title[:400]}\n\n{url}", "language": "zh", "visibility": "public"})
+            log.info("Mastodon 发布返回 %d", r.status_code)
+        except Exception as exc:
+            log.warning("Mastodon 发布失败（%s），不影响发布", exc)
     handle, pw = os.environ.get("BSKY_HANDLE", "").strip(), os.environ.get("BSKY_APP_PASSWORD", "").strip()
     if handle and pw:
         try:
