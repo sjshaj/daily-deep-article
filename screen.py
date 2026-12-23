@@ -9,7 +9,8 @@ import requests, trafilatura
 import recall
 
 log = logging.getLogger(__name__)
-BATCH, RERANK_N, MAX_BATCHES = 40, 12, 5   # Gemini 免费层每模型每天 20 次，批次要大、次数要少
+BATCH, RERANK_N, MAX_BATCHES = 20, 12, 12   # 批量打分走智谱免费 GLM-4.7-Flash；复评与写作走 Gemini（免费层每模型每天 20 次）
+GEMINI_BATCH, GEMINI_MAX_BATCHES = 40, 4   # 没有智谱时退回 Gemini 打分，用大批次省额度
 TEXT_CHARS, MIN_FULLTEXT = 1000, 400
 THRESHOLD, DEFER_AT = 3.2, 3.8
 W = {"impact": 0.45, "novelty": 0.30, "durability": 0.25}
@@ -83,23 +84,27 @@ def _history_brief(history: list[dict], now: datetime) -> list[str]:
     return [f"{h['date']} {h['title']}" for h in history if h.get("date", "") >= cut]
 
 
-def score_batches(items: list[dict], history: list[dict], now: datetime, llm: Callable[[str], dict]) -> None:
+def score_batches(items: list[dict], history: list[dict], now: datetime, llm: Callable[[str], dict], size: int = BATCH, fallback: Callable[[str], dict] | None = None) -> None:
     hist = _history_brief(history, now)
-    for b in range(0, len(items), BATCH):
-        chunk = items[b:b + BATCH]
+    for b in range(0, len(items), size):
+        chunk = items[b:b + size]
         payload = [{"id": f"c{n}", "source": i["source"], "org": i.get("org", ""), "tier": i["tier"], "published": i["published"][:10],
                     "title": i["title"], "fulltext": not i.get("text_fallback"), "content": (i.get("text") or i["summary"])[:TEXT_CHARS]}
                    for n, i in enumerate(chunk)]
         prompt = (f"今天是 {now:%Y-%m-%d}。你是 AI 大模型与机器人（具身智能）方向的主编，正在给候选条目逐条打分。\n{RUBRIC}"
                   f"【分类】从中选一个：{CATEGORIES}\n【近 30 天已发文章】{json.dumps(hist, ensure_ascii=False)}\n"
                   f"【候选】{json.dumps(payload, ensure_ascii=False)}\n"
+                  "同一批里要拉开差距：先把整批按重要性排出先后，再给分，不要大部分给同一个分。\n"
                   '严格输出 JSON：{"scores":[{"id":"c0","category":"分类","impact":0,"novelty":0,"durability":0,"reason":"30字内打分理由","event":"20字内一句话说清是什么事"}]}，每个候选都要有一条。')
-        try:
-            res = llm(prompt)
-            got = {str(x.get("id")): x for x in (res.get("scores") or []) if isinstance(x, dict)}
-        except Exception as exc:
-            log.warning("批次打分失败：%s", exc)
-            got = {}
+        got = {}
+        for fn in [f for f in (llm, fallback) if f]:
+            try:
+                res = fn(prompt)
+                got = {str(x.get("id")): x for x in (res.get("scores") or []) if isinstance(x, dict)}
+                if got:
+                    break
+            except Exception as exc:
+                log.warning("批次打分失败：%s", exc)
         for n, it in enumerate(chunk):
             sc = got.get(f"c{n}")
             if not sc:
@@ -151,7 +156,7 @@ def rerank(pool: list[dict], history: list[dict], now: datetime, llm: Callable[[
 
 
 def run(fresh: list[dict], ledger: dict[str, dict], history: list[dict], now: datetime, reg: dict, llm: Callable[[str], dict],
-        text_cache: dict | None = None) -> dict:
+        text_cache: dict | None = None, batch_llm: Callable[[str], dict] | None = None) -> dict:
     """对新条目打分、合并候补、全局复评。返回 {'topics': [...], 'pool': [...], 'decision': str}。台账状态由调用方在写作结果出来后定稿。"""
     lo = now - timedelta(days=reg.get("window_days", 7))
     deferred = [r for r in ledger.values() if r.get("status") == "deferred"]
@@ -163,12 +168,16 @@ def run(fresh: list[dict], ledger: dict[str, dict], history: list[dict], now: da
         r["waiting_days"] = r.get("waiting_days", 0) + 1
     tier_rank = {"official": 0, "paper": 1, "aggregator": 2}
     fresh.sort(key=lambda i: (tier_rank.get(i["tier"], 3), i["published"]), reverse=False)
-    cap = BATCH * MAX_BATCHES
+    size, nb = (BATCH, MAX_BATCHES) if batch_llm else (GEMINI_BATCH, GEMINI_MAX_BATCHES)
+    cap = size * nb
     if len(fresh) > cap:
         log.warning("新条目 %d 条超过单次评估上限 %d，其余 %d 条不入台账，留待下次", len(fresh), cap, len(fresh) - cap)
         fresh[:] = fresh[:cap]
     fetch_texts(fresh, reg, text_cache)
-    score_batches(fresh, history, now, llm)
+    if batch_llm:
+        score_batches(fresh, history, now, batch_llm, size=size)  # 智谱失败的批次不退回 Gemini，免得吃掉写作额度
+    else:
+        score_batches(fresh, history, now, llm, size=size)
     for it in fresh:
         it["first_seen"] = now.isoformat()
     ranked = sorted(fresh, key=lambda i: -i.get("total", 0))

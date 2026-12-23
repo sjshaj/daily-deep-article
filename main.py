@@ -616,6 +616,31 @@ def write_article(client: genai.Client, cands: list[dict[str, str]], pick: dict[
 
 
 
+def zhipu_json(prompt: str) -> dict[str, Any]:
+    """智谱免费 GLM-4.7-Flash（开思考），用于批量初筛打分，不占 Gemini 每日 20 次额度。访问量过大(1305)时退避重试。"""
+    key = os.environ.get("ZHIPU_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("缺少 ZHIPU_API_KEY")
+    last = ""
+    for k in range(6):
+        try:
+            r = requests.post("https://open.bigmodel.cn/api/paas/v4/chat/completions", headers={"Authorization": f"Bearer {key}"}, timeout=(10, 600),
+                              json={"model": os.environ.get("ZHIPU_MODEL", "").strip() or "glm-4.7-flash", "temperature": 0.3, "max_tokens": 30000,
+                                    "thinking": {"type": "enabled"}, "response_format": {"type": "json_object"},
+                                    "messages": [{"role": "user", "content": prompt}]}).json()
+            if "choices" in r:
+                txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (r["choices"][0]["message"].get("content") or "").strip()))
+                data = json.loads(txt)
+                if isinstance(data, dict):
+                    return data
+            last = str(r.get("error") or r)[:200]
+        except Exception as exc:
+            last = str(exc)[:200]
+        log.warning("智谱第 %d 次失败: %s", k + 1, last)
+        time.sleep(15 * (k + 1))
+    raise RuntimeError(f"智谱失败: {last}")
+
+
 def send_private(text: str) -> None:
     """只发给 TELEGRAM_CHAT_ID 里的私聊（正数 id），不发频道。"""
     tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -654,7 +679,7 @@ def main() -> None:
 
     client = genai.Client()
     llm = lambda prompt: call_gemini_json(client, prompt, temp=0.2, max_tokens=16384, thinking_budget=0)
-    out = screen.run(fresh, ledger, history, now_utc, reg, llm)
+    out = screen.run(fresh, ledger, history, now_utc, reg, llm, batch_llm=zhipu_json if os.environ.get("ZHIPU_API_KEY") else None)
     log.info("初筛：%s", out["decision"])
     pillars = tech_tree.get("pillars", {})
     shortlist = []
