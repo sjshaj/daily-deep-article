@@ -77,5 +77,13 @@
     "urls": [
       "https://huggingface.co/blog/nvidia/from-prompt-to-action-agentic-control-of-microduck"
     ]
+  },
+  {
+    "date": "2026-12-23",
+    "title": "LFM3用硬件自适应投机树攻克端侧显存瓶颈",
+    "url": "https://huggingface.co/blog/LiquidAI/lfm3-dflash2",
+    "urls": [
+      "https://huggingface.co/blog/LiquidAI/lfm3-dflash2"
+    ]
   }
 ]

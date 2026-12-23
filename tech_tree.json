@@ -21,8 +21,8 @@
     },
     "efficiency_interpretability": {
       "name": "算力、数据与模型原理",
-      "last_updated": "2026-12-18",
-      "last_summary": "实测证明循环Transformer循环不等于推理步数",
+      "last_updated": "2026-12-23",
+      "last_summary": "LFM3用自适应投机树实现端侧生成最高4.5倍加速",
       "default_tags": [
         "#合成数据",
         "#端侧推理",
@@ -62,7 +62,9 @@
     "Looped Qwen4",
     "PACE-GRPO",
     "Cosmos 3 Edge",
-    "Microduck"
+    "Microduck",
+    "DFlash2",
+    "LFM3"
   ],
   "known_tags": [
     "#LLM架构",
