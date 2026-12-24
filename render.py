@@ -99,7 +99,7 @@ def to_markdown(doc: dict, url: str) -> str:
             if b["tags"]:
                 line += "  " + " ".join(f"`{t}`" for t in b["tags"])
             for note in b["notes"]:
-                line += f"\n    *{note}*"
+                line += f"\n\n    *{note}*"
             out.append(line)
             in_list = True
             continue
