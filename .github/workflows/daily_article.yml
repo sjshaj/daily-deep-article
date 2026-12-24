@@ -99,6 +99,11 @@ jobs:
           LIVEDOOR_API_KEY: ${{ secrets.LIVEDOOR_API_KEY }}
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_PARENT_ID: ${{ secrets.NOTION_PARENT_ID }}
+          WP_CLIENT_ID: ${{ secrets.WP_CLIENT_ID }}
+          WP_CLIENT_SECRET: ${{ secrets.WP_CLIENT_SECRET }}
+          WP_USER: ${{ secrets.WP_USER }}
+          WP_PASSWORD: ${{ secrets.WP_PASSWORD }}
+          WP_SITE: blindspotdispatch.wordpress.com
           TZ_OFFSET_HOURS: "8"
         run: |
           F="${{ runner.temp }}/tg_pending.json"

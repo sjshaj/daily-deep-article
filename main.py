@@ -999,6 +999,28 @@ def _tumblr_post(title: str, html_text: str, url: str) -> None:
     log.info("Tumblr 返回 %d", r.status_code)
 
 
+def _wpcom_post(title: str, html_text: str, url: str) -> None:
+    """WordPress.com：自有 OAuth 应用 password grant 换令牌（账号未开 2FA），再用 REST v1.1 发文。"""
+    cid, csec, user, pw, site = (os.environ.get(k, "").strip() for k in ("WP_CLIENT_ID", "WP_CLIENT_SECRET", "WP_USER", "WP_PASSWORD", "WP_SITE"))
+    if not all((cid, csec, user, pw, site)):
+        return
+    t = requests.post("https://public-api.wordpress.com/oauth2/token", timeout=(5.0, 20.0),
+                      data={"client_id": cid, "client_secret": csec, "grant_type": "password", "username": user, "password": pw})
+    tok = t.json().get("access_token") if t.ok else None
+    if not tok:
+        log.info("WordPress.com 换令牌失败 %d %s", t.status_code, t.text[:160])
+        return
+    import html as _h
+    md = _tg_to_md(html_text, title)
+    md = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", lambda m: f'<a href="{_h.escape(m.group(2))}">{_h.escape(m.group(1))}</a>', _h.escape(md, quote=False))
+    body = "".join(f"<p>{x.replace(chr(10), '<br>')}</p>" for x in md.split("\n\n") if x.strip())
+    body += f'<p>原文：<a href="{_h.escape(url)}">{_h.escape(url)}</a></p><p>每日更新：<a href="https://t.me/guji_ai_daily">Telegram 频道</a></p>'
+    r = requests.post(f"https://public-api.wordpress.com/rest/v1.1/sites/{site}/posts/new", timeout=(5.0, 30.0),
+                      headers={"Authorization": f"Bearer {tok}"},
+                      data={"title": title, "content": body, "status": "publish", "tags": "AI,大模型,盲区通信"})
+    log.info("WordPress.com 返回 %d %s", r.status_code, (r.json().get("URL") if r.ok else r.text[:160]))
+
+
 def _notion_post(title: str, html_text: str, url: str) -> None:
     """在已公开发布的 Notion 页面下新建子页（子页随父页公开）。"""
     tok, parent = os.environ.get("NOTION_TOKEN", "").strip(), os.environ.get("NOTION_PARENT_ID", "").strip()
@@ -1141,7 +1163,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
             log.info("Mastodon 发布返回 %d", r.status_code)
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
-    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post):
+    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post):
         try:
             fn(title, html_text, url)
         except Exception as exc:
