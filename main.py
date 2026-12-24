@@ -1020,15 +1020,17 @@ def _dreamwidth_post(title: str, html_text: str, url: str) -> None:
 
 def _wpcom_post(title: str, html_text: str, url: str) -> None:
     """WordPress.com：自有 OAuth 应用 password grant 换令牌（账号未开 2FA），再用 REST v1.1 发文。"""
-    cid, csec, user, pw, site = (os.environ.get(k, "").strip() for k in ("WP_CLIENT_ID", "WP_CLIENT_SECRET", "WP_USER", "WP_PASSWORD", "WP_SITE"))
-    if not all((cid, csec, user, pw, site)):
+    tok, site = os.environ.get("WP_TOKEN", "").strip(), os.environ.get("WP_SITE", "").strip()
+    cid, csec, user, pw = (os.environ.get(k, "").strip() for k in ("WP_CLIENT_ID", "WP_CLIENT_SECRET", "WP_USER", "WP_PASSWORD"))
+    if not site or not (tok or all((cid, csec, user, pw))):
         return
-    t = requests.post("https://public-api.wordpress.com/oauth2/token", timeout=(5.0, 20.0),
-                      data={"client_id": cid, "client_secret": csec, "grant_type": "password", "username": user, "password": pw})
-    tok = t.json().get("access_token") if t.ok else None
     if not tok:
-        log.info("WordPress.com 换令牌失败 %d %s", t.status_code, t.text[:160])
-        return
+        t = requests.post("https://public-api.wordpress.com/oauth2/token", timeout=(5.0, 20.0),
+                          data={"client_id": cid, "client_secret": csec, "grant_type": "password", "username": user, "password": pw})
+        tok = t.json().get("access_token") if t.ok else None
+        if not tok:
+            log.info("WordPress.com 换令牌失败 %d %s", t.status_code, t.text[:160])
+            return
     import html as _h
     md = _tg_to_md(html_text, title)
     md = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", lambda m: f'<a href="{_h.escape(m.group(2))}">{_h.escape(m.group(1))}</a>', _h.escape(md, quote=False))
