@@ -41,10 +41,10 @@ def _recent(history: list[dict], now: datetime) -> list[str]:
     return [f"{h['date']} {h['line']}" for h in history if h.get("date", "") >= cut][-120:]
 
 
-def grade_batches(items: list[dict], history: list[dict], now: datetime, llm: Callable[[str], dict]) -> None:
+def grade_batches(items: list[dict], history: list[dict], now: datetime, llm: Callable[[str], dict], size: int = BATCH) -> None:
     recent = _recent(history, now)
-    for b in range(0, len(items), BATCH):
-        chunk = items[b:b + BATCH]
+    for b in range(0, len(items), size):
+        chunk = items[b:b + size]
         payload = [{"id": f"c{n}", "org": i.get("org", ""), "source": i["source"], "published": i["published"][:10], "title": i["title"],
                     "content": (i.get("text") or i.get("summary") or "")[:TEXT_CHARS]} for n, i in enumerate(chunk)]
         prompt = (f"今天是 {now:%Y-%m-%d}。你是 AI 大模型与机器人（具身智能）快讯编辑，给候选逐条分档，并给 S/A 档写快讯。\n{GRADES}{STYLE}"

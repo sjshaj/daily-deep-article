@@ -649,8 +649,8 @@ def hollow_json(prompt: str) -> dict[str, Any]:
     last = ""
     for k in range(10):
         try:
-            r = requests.post((os.environ.get("HOLLOW_BASE", "").strip() or "https://hollowapi.cv") + "/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 300),
-                              json={"model": os.environ.get("HOLLOW_MODEL", "").strip() or "gpt-6.2-sol", "max_tokens": 16000,
+            r = requests.post((os.environ.get("HOLLOW_BASE", "").strip() or "https://hollowapi.cv") + "/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 180),
+                              json={"model": os.environ.get("HOLLOW_MODEL", "").strip() or "bg/gpt-6.2-sol", "max_tokens": 16000,
                                     "response_format": {"type": "json_object"}, "messages": [{"role": "user", "content": prompt}]})
             if r.status_code == 200:
                 txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (r.json()["choices"][0]["message"].get("content") or "").strip()))
@@ -660,7 +660,7 @@ def hollow_json(prompt: str) -> dict[str, Any]:
             last = f"{r.status_code} {r.text[:200]}"
             if r.status_code in (401, 402, 403):
                 break
-        except (requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout) as exc:
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
             last = str(exc)[:200]
             if "NameResolution" in last or "Name or service not known" in last or k >= 1:
                 break  # 域名解析不了或连不上，直接放弃，别耗 10 次重试
@@ -813,8 +813,14 @@ def main() -> None:
             raise RuntimeError("Hollow 不可用且没有 GEMINI_API_KEY")
         return gem(prompt)
 
+    if not hollow_dead[0]:
+        try:
+            hollow_json('只输出 JSON：{"ok":true}')
+        except Exception as exc:
+            hollow_dead[0] = True
+            log.warning("Hollow 预检失败（%s），本轮全部用 Gemini，40 条一批", str(exc)[:120])
     screen.fetch_texts(fresh, reg)
-    brief.grade_batches(fresh, bh, now_utc, llm)
+    brief.grade_batches(fresh, bh, now_utc, llm, size=20 if not hollow_dead[0] else 40)
     cands = [i for i in fresh if i["grade"] in ("S", "A") and i["line"]]
     try:
         items = brief.compose(cands, bh, now_utc, llm)
