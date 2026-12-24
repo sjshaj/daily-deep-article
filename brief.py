@@ -110,3 +110,23 @@ def render_tg(date: str, brief: list[dict], site_url: str = "") -> str:
     if site_url:
         L.append(f"\n<a href=\"{site_url}\">网站</a>")
     return "\n".join(L)
+
+
+def headline(brief: list[dict], llm: Callable[[str], dict] | None = None) -> str:
+    """快讯标题：像新闻标题一样点出今天最要紧的一两件事，不是把内容堆成标题。"""
+    if not brief:
+        return ""
+    lines = [b["line"] for b in brief]
+    h = ""
+    if llm:
+        try:
+            prompt = ("下面是今天的 AI 快讯条目（按重要度排序）。写一个中文新闻标题，点出最重要的一到两件事，"
+                      "22 个汉字以内，不加日期、不写“快讯”、不加句号、不夸张，事实以条目为准。\n"
+                      + json.dumps(lines, ensure_ascii=False) + '\n严格输出 JSON：{"headline":""}')
+            h = str(llm(prompt).get("headline") or "").strip()
+        except Exception as exc:
+            log.warning("标题生成失败：%s", exc)
+    h = re.sub(r"[。．.!！\s]+$", "", re.sub(r"^\s*(AI\s*)?快讯[:：｜|]?\s*", "", h))
+    if not h or len(h) > 30:
+        h = ""
+    return h

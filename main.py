@@ -847,7 +847,8 @@ def main() -> None:
     if not items:
         return log.info("今日轮空：%s", decision)
 
-    title = f"AI 快讯 {today}（{len(items)} 条）"
+    hl = brief.headline(items, llm)
+    title = f"{hl}｜AI 快讯 {today[5:].replace('-', '.')}" if hl else f"AI 快讯 {today}（{len(items)} 条）"
     urls = [b["url"] for b in items]
     final_html = sanitize_telegram_html(brief.render_tg(today, items), max_len=TG_LIMIT - 150, allowed_urls=set(urls))
     link, check_url = "", ""
@@ -909,7 +910,7 @@ def send_pending(path: str) -> None:
             link = ""
     tg_text = html_text
     if data.get("title") and re.search(r"(?m)^\s*\d+\.\s", html_text) and not render.validate(html_text):
-        cand = render.to_telegram(render.parse(html_text), re.sub(r"<[^>]+>", "", html_text.strip().splitlines()[0]) or data["title"])
+        cand = render.to_telegram(render.parse(html_text), data["title"])
         if len(cand) + len(link) <= 4000:  # Telegram 单条上限 4096 字符，超了保留原已截断版本
             tg_text = cand
     send_telegram(tg_text + link)
@@ -955,7 +956,7 @@ def _nostr_send(ev: dict) -> int:
 def _telegram_post(title: str, html_text: str, url: str) -> None:
     """按统一排版补发到 Telegram 频道（crosspost_one 手动补发用）。"""
     first = re.sub(r"<[^>]+>", "", html_text.strip().splitlines()[0]) if html_text.strip() else ""
-    send_telegram(render.to_telegram(render.parse(html_text), first or title) + f'\n\n<a href="{url}">网页版</a>')
+    send_telegram(render.to_telegram(render.parse(html_text), title or first) + f'\n\n<a href="{url}">网页版</a>')
     log.info("Telegram 返回 已发送")
 
 
