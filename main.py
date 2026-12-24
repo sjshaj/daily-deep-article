@@ -950,6 +950,13 @@ def _nostr_send(ev: dict) -> int:
     return ok
 
 
+def _telegram_post(title: str, html_text: str, url: str) -> None:
+    """按统一排版补发到 Telegram 频道（crosspost_one 手动补发用）。"""
+    first = re.sub(r"<[^>]+>", "", html_text.strip().splitlines()[0]) if html_text.strip() else ""
+    send_telegram(render.to_telegram(render.parse(html_text), first or title) + f'\n\n<a href="{url}">网页版</a>')
+    log.info("Telegram 返回 已发送")
+
+
 def _nostr_post(title: str, html_text: str, url: str) -> None:
     sk = os.environ.get("NOSTR_SECRET_HEX", "").strip()
     if not sk:
