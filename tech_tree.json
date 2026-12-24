@@ -2,8 +2,8 @@
   "pillars": {
     "llm_reasoning": {
       "name": "LLM 与推理演进",
-      "last_updated": "2026-12-20",
-      "last_summary": "Looped Qwen4复测涨分证伪，仅剩压缩推理长度",
+      "last_updated": "2026-12-24",
+      "last_summary": "Anthropic发布Opus5.6，强化常驻思考与3D建模",
       "default_tags": [
         "#LLM架构",
         "#推理与长思考"
