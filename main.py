@@ -999,6 +999,35 @@ def _tumblr_post(title: str, html_text: str, url: str) -> None:
     log.info("Tumblr 返回 %d", r.status_code)
 
 
+def _mataroa_post(title: str, html_text: str, url: str) -> None:
+    key = os.environ.get("MATAROA_API_KEY", "").strip()
+    if not key:
+        return
+    body = _tg_to_md(html_text, title) + f"\n\n---\n原文：[{url}]({url})\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
+    r = requests.post("https://mataroa.blog/api/posts/", timeout=(5.0, 20.0), headers={"Authorization": f"Bearer {key}"},
+                      json={"title": title[:250], "body": body, "published_at": datetime.now(timezone.utc).date().isoformat()})
+    log.info("Mataroa 返回 %d %s", r.status_code, r.text[:120])
+
+
+def _livedoor_post(title: str, html_text: str, url: str) -> None:
+    """Livedoor Blog AtomPub：Basic 认证（livedoor ID + AtomPub API key），HTML 正文。"""
+    uid, blog, key = (os.environ.get(k, "").strip() for k in ("LIVEDOOR_ID", "LIVEDOOR_BLOG", "LIVEDOOR_API_KEY"))
+    if not (uid and blog and key):
+        return
+    import html as _h
+    from xml.sax.saxutils import escape
+    md = _tg_to_md(html_text, title)
+    md = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", lambda m: f'<a href="{_h.escape(m.group(2))}">{_h.escape(m.group(1))}</a>', _h.escape(md, quote=False).replace("&gt; ", "> "))
+    body = "<p>" + "</p><p>".join(x.replace("\n", "<br>") for x in md.split("\n\n") if x.strip()) + "</p>"
+    body += f'<p>原文：<a href="{_h.escape(url)}">{_h.escape(url)}</a></p><p>每日更新：<a href="https://t.me/guji_ai_daily">Telegram 频道</a></p>'
+    xml = ('<?xml version="1.0" encoding="utf-8"?><entry xmlns="http://www.w3.org/2005/Atom">'
+           f'<title>{escape(title)}</title><content type="text/html">{escape(body)}</content>'
+           '<category term="AI" /></entry>')
+    r = requests.post(f"https://livedoor.blogcms.jp/atompub/{blog}/article", timeout=(5.0, 30.0),
+                      auth=(uid, key), data=xml.encode("utf-8"), headers={"Content-Type": "application/atom+xml;type=entry"})
+    log.info("Livedoor 返回 %d", r.status_code)
+
+
 def _hatena_post(title: str, html_text: str, url: str) -> None:
     """Hatena Blog AtomPub：Basic 认证（Hatena ID + API key），Markdown 正文，带分类标签。"""
     hid, blog, key = (os.environ.get(k, "").strip() for k in ("HATENA_ID", "HATENA_BLOG", "HATENA_API_KEY"))
@@ -1087,7 +1116,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
             log.info("Mastodon 发布返回 %d", r.status_code)
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
-    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post):
+    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post):
         try:
             fn(title, html_text, url)
         except Exception as exc:

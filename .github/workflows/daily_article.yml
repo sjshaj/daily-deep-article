@@ -93,6 +93,10 @@ jobs:
           HATENA_ID: ${{ secrets.HATENA_ID }}
           HATENA_BLOG: ${{ secrets.HATENA_BLOG }}
           HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+          MATAROA_API_KEY: ${{ secrets.MATAROA_API_KEY }}
+          LIVEDOOR_ID: ${{ secrets.LIVEDOOR_ID }}
+          LIVEDOOR_BLOG: ${{ secrets.LIVEDOOR_BLOG }}
+          LIVEDOOR_API_KEY: ${{ secrets.LIVEDOOR_API_KEY }}
           TZ_OFFSET_HOURS: "8"
         run: |
           F="${{ runner.temp }}/tg_pending.json"
