@@ -104,6 +104,8 @@ jobs:
           WP_USER: ${{ secrets.WP_USER }}
           WP_PASSWORD: ${{ secrets.WP_PASSWORD }}
           WP_SITE: blindspotdispatch.wordpress.com
+          DW_USER: ${{ secrets.DW_USER }}
+          DW_API_KEY: ${{ secrets.DW_API_KEY }}
           TZ_OFFSET_HOURS: "8"
         run: |
           F="${{ runner.temp }}/tg_pending.json"

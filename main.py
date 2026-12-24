@@ -999,6 +999,25 @@ def _tumblr_post(title: str, html_text: str, url: str) -> None:
     log.info("Tumblr 返回 %d", r.status_code)
 
 
+def _dreamwidth_post(title: str, html_text: str, url: str) -> None:
+    """Dreamwidth XML-RPC postevent，API key 代替密码。"""
+    user, key = os.environ.get("DW_USER", "").strip(), os.environ.get("DW_API_KEY", "").strip()
+    if not (user and key):
+        return
+    import xmlrpc.client, html as _h
+    md = _tg_to_md(html_text, title)
+    md = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", lambda m: f'<a href="{_h.escape(m.group(2))}">{_h.escape(m.group(1))}</a>', _h.escape(md, quote=False))
+    body = "".join(f"<p>{x.replace(chr(10), '<br>')}</p>" for x in md.split("\n\n") if x.strip())
+    body += f'<p>原文：<a href="{_h.escape(url)}">{_h.escape(url)}</a></p>'
+    now = datetime.now(timezone(timedelta(hours=8)))
+    srv = xmlrpc.client.ServerProxy("https://www.dreamwidth.org/interface/xmlrpc")
+    res = srv.LJ.XMLRPC.postevent({"username": user, "password": key, "auth_method": "clear", "ver": 1,
+                                   "event": body, "subject": title[:255], "security": "public", "lineendings": "unix",
+                                   "year": now.year, "mon": now.month, "day": now.day, "hour": now.hour, "min": now.minute,
+                                   "props": {"taglist": "AI,盲区通信", "opt_preformatted": True}})
+    log.info("Dreamwidth 返回 %s", res.get("url"))
+
+
 def _wpcom_post(title: str, html_text: str, url: str) -> None:
     """WordPress.com：自有 OAuth 应用 password grant 换令牌（账号未开 2FA），再用 REST v1.1 发文。"""
     cid, csec, user, pw, site = (os.environ.get(k, "").strip() for k in ("WP_CLIENT_ID", "WP_CLIENT_SECRET", "WP_USER", "WP_PASSWORD", "WP_SITE"))
@@ -1163,7 +1182,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
             log.info("Mastodon 发布返回 %d", r.status_code)
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
-    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post):
+    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post, _dreamwidth_post):
         try:
             fn(title, html_text, url)
         except Exception as exc:
