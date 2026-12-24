@@ -1,0 +1,42 @@
+name: wp_token_exchange
+on:
+  workflow_dispatch:
+    inputs:
+      code:
+        description: WordPress.com authorization code
+        required: true
+permissions:
+  contents: read
+jobs:
+  exchange:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pip install -q requests pynacl
+      - env:
+          CODE: ${{ inputs.code }}
+          WP_CLIENT_ID: ${{ secrets.WP_CLIENT_ID }}
+          WP_CLIENT_SECRET: ${{ secrets.WP_CLIENT_SECRET }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          REPO: ${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import os, base64, requests, sys
+          from nacl import public, encoding
+          r = requests.post("https://public-api.wordpress.com/oauth2/token", data={
+              "client_id": os.environ["WP_CLIENT_ID"], "client_secret": os.environ["WP_CLIENT_SECRET"],
+              "redirect_uri": "https://guji.dpdns.org/", "grant_type": "authorization_code",
+              "code": os.environ["CODE"]}, timeout=30)
+          if r.status_code != 200:
+              print("exchange failed", r.status_code, r.text[:300]); sys.exit(1)
+          j = r.json(); tok = j["access_token"]
+          print("::add-mask::" + tok)
+          print("token ok; expires_in:", j.get("expires_in"), "blog:", j.get("blog_url"))
+          h = {"Authorization": "Bearer " + os.environ["GH_PAT"], "Accept": "application/vnd.github+json"}
+          repo = os.environ["REPO"]
+          k = requests.get(f"https://api.github.com/repos/{repo}/actions/secrets/public-key", headers=h, timeout=30).json()
+          box = public.SealedBox(public.PublicKey(k["key"].encode(), encoding.Base64Encoder()))
+          enc = base64.b64encode(box.encrypt(tok.encode())).decode()
+          p = requests.put(f"https://api.github.com/repos/{repo}/actions/secrets/WP_TOKEN", headers=h,
+                           json={"encrypted_value": enc, "key_id": k["key_id"]}, timeout=30)
+          print("set WP_TOKEN:", p.status_code); sys.exit(0 if p.status_code in (201, 204) else 1)
+          PY
