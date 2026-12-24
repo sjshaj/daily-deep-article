@@ -999,6 +999,46 @@ def _tumblr_post(title: str, html_text: str, url: str) -> None:
     log.info("Tumblr 返回 %d", r.status_code)
 
 
+def _hatena_post(title: str, html_text: str, url: str) -> None:
+    """Hatena Blog AtomPub：Basic 认证（Hatena ID + API key），Markdown 正文，带分类标签。"""
+    hid, blog, key = (os.environ.get(k, "").strip() for k in ("HATENA_ID", "HATENA_BLOG", "HATENA_API_KEY"))
+    if not (hid and blog and key):
+        return
+    from xml.sax.saxutils import escape
+    body = _tg_to_md(html_text, title) + f"\n\n---\n原文：[{url}]({url})\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
+    xml = ('<?xml version="1.0" encoding="utf-8"?>'
+           '<entry xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">'
+           f"<title>{escape(title)}</title><author><name>{escape(hid)}</name></author>"
+           f'<content type="text/x-markdown">{escape(body)}</content>'
+           '<category term="AI" /><category term="盲区通信" />'
+           "<app:control><app:draft>no</app:draft></app:control></entry>")
+    r = requests.post(f"https://blog.hatena.ne.jp/{hid}/{blog}/atom/entry", timeout=(5.0, 30.0),
+                      auth=(hid, key), data=xml.encode("utf-8"), headers={"Content-Type": "application/xml; charset=utf-8"})
+    log.info("Hatena 返回 %d", r.status_code)
+
+
+def _github_discussion_post(title: str, html_text: str, url: str) -> None:
+    """发到本仓库 Discussions 的 Announcements 分类（只有维护者能发帖）；用 Actions 自带的 GITHUB_TOKEN。"""
+    tok, repo = os.environ.get("GITHUB_TOKEN", "").strip(), os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if not tok or "/" not in repo:
+        return
+    owner, name = repo.split("/", 1)
+    gql = lambda q, v: requests.post("https://api.github.com/graphql", timeout=(5.0, 20.0),
+                                     headers={"Authorization": f"Bearer {tok}"}, json={"query": q, "variables": v}).json()
+    d = gql("query($o:String!,$n:String!){repository(owner:$o,name:$n){id discussionCategories(first:20){nodes{id name}}}}",
+            {"o": owner, "n": name})
+    repo_d = (d.get("data") or {}).get("repository") or {}
+    cats = {c["name"]: c["id"] for c in (repo_d.get("discussionCategories") or {}).get("nodes", [])}
+    cat = cats.get("Announcements") or next(iter(cats.values()), "")
+    if not repo_d.get("id") or not cat:
+        log.info("GitHub Discussions 未开启或无分类，跳过")
+        return
+    body = _tg_to_md(html_text, title) + f"\n\n---\n原文：{url}\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
+    r = gql("mutation($r:ID!,$c:ID!,$t:String!,$b:String!){createDiscussion(input:{repositoryId:$r,categoryId:$c,title:$t,body:$b}){discussion{url}}}",
+            {"r": repo_d["id"], "c": cat, "t": title[:250], "b": body})
+    log.info("GitHub Discussions 返回 %s", ((r.get("data") or {}).get("createDiscussion") or {}).get("discussion", {}).get("url") or r.get("errors"))
+
+
 def websub_ping() -> None:
     """通知 WebSub 中转站 feed.xml 更新，订阅了 RSS 的阅读器（Feedly、Inoreader 等）随即收到推送。"""
     import site_builder
@@ -1047,7 +1087,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
             log.info("Mastodon 发布返回 %d", r.status_code)
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
-    for fn in (_nostr_post, _telegraph_post, _tumblr_post):
+    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post):
         try:
             fn(title, html_text, url)
         except Exception as exc:

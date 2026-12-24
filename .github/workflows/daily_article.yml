@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  discussions: write
 
 concurrency:
   group: daily-cognitive-push
@@ -88,6 +89,10 @@ jobs:
           TUMBLR_OAUTH_TOKEN: ${{ secrets.TUMBLR_OAUTH_TOKEN }}
           TUMBLR_OAUTH_SECRET: ${{ secrets.TUMBLR_OAUTH_SECRET }}
           TUMBLR_BLOG: ${{ secrets.TUMBLR_BLOG }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_BLOG: ${{ secrets.HATENA_BLOG }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
           TZ_OFFSET_HOURS: "8"
         run: |
           F="${{ runner.temp }}/tg_pending.json"
