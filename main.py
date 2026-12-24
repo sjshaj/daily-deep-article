@@ -763,21 +763,22 @@ def send_private(text: str) -> None:
             log.warning("私聊告警发送失败: %s", exc)
 
 
-def main() -> None:
-    if not os.environ.get("GEMINI_API_KEY", "").strip():
-        raise RuntimeError("缺少 GEMINI_API_KEY")
+BRIEF_HISTORY = Path("data/brief_history.json")
 
+
+def main() -> None:
+    """每日快讯（2026-12-24 起取代每日长文）：召回 → 硬过滤 → S/A/X 分档 → 最多 8 条一句话快讯 → 网站 + Telegram + 同步平台。"""
+    import recall, screen, brief
     today = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")
     history = [x for x in load_json(HISTORY_FILE, []) if isinstance(x, dict) and x.get("url")]
     force_run = os.environ.get("FORCE_RUN", "").strip().lower() in ("1", "true", "yes")
     if not force_run and any(x.get("date") == today for x in history):
         return log.info("今日 (%s) 已推送过，自动跳过（避免重复发送）。", today)
+    bh = load_json(BRIEF_HISTORY, None)
+    if not isinstance(bh, list):
+        bh = [{"date": x["date"], "line": x.get("title", ""), "url": x["url"]} for x in history[-30:]]
 
-    tech_tree = load_json(TECH_TREE_FILE, {"pillars": {}, "learned_concepts": [], "known_tags": []})
-    recent_titles = [x.get("title", "") for x in history[-RECENT_DEDUP:] if x.get("title")]
-
-    seen = {x["url"].strip() for x in history if x.get("url")} | {str(u).strip() for x in history for u in (x.get("urls") or [])}
-    import recall, screen
+    seen = {x["url"].strip() for x in history if x.get("url")} | {str(u).strip() for x in history for u in (x.get("urls") or [])} | {x.get("url", "") for x in bh}
     now_utc = datetime.now(timezone.utc)
     reg = recall.load_registry()
     ledger = recall.load_ledger()
@@ -788,104 +789,72 @@ def main() -> None:
         log.warning("信源告警: %s", "；".join(alerts))
         send_private("盲区通信信源告警\n" + "\n".join(alerts))
 
-    client = genai.Client()
-    llm = lambda prompt: call_gemini_json(client, prompt, temp=0.2, max_tokens=16384, thinking_budget=0)
-    out = screen.run(fresh, ledger, history, now_utc, reg, rerank_scorer(llm), batch_llm=batch_scorer())
-    log.info("初筛：%s", out["decision"])
-    pillars = tech_tree.get("pillars", {})
-    shortlist = []
-    for t in out["topics"]:
+    gem = None
+    if os.environ.get("GEMINI_API_KEY", "").strip():
+        client = genai.Client()
+        gem = lambda p: call_gemini_json(client, p, temp=0.2, max_tokens=16384, thinking_budget=0)
+
+    def llm(prompt: str) -> dict:
+        try:
+            return hollow_json(prompt)
+        except Exception as exc:
+            if not gem:
+                raise
+            log.warning("Hollow 失败（%s），改用 Gemini", exc)
+            return gem(prompt)
+
+    screen.fetch_texts(fresh, reg)
+    brief.grade_batches(fresh, bh, now_utc, llm)
+    cands = [i for i in fresh if i["grade"] in ("S", "A") and i["line"]]
+    try:
+        items = brief.compose(cands, bh, now_utc, llm)
+    except Exception as exc:
+        log.warning("成稿失败：%s", exc)
         items = []
-        for m in t["members"]:
-            c = dict(m)
-            if c.get("official_url"):
-                c["url"] = c["official_url"]
-            c["source"] = m.get("org") or m["source"]
-            items.append(c)
-        shortlist.append((items[:MAX_ITEMS_PER_TOPIC], t))
-    for i, (items, pk) in enumerate(shortlist, 1):
-        log.info("复评入围 %d（%.2f）: 【%s】%s", i, pk["score"], pk.get("focus") or "", " || ".join(f"{c['title']} | {c['url']}" for c in items))
+    used = {k for b in items for k in b["keys"]}
+    cnt = {g: sum(1 for i in fresh if i["grade"] == g) for g in "SAX?"}
+    decision = f"分档 S {cnt['S']} / A {cnt['A']} / 淘汰 {cnt['X']} / 未返回 {cnt['?']}；快讯 {len(items)} 条"
+    log.info("%s", decision)
+    for it in filtered:
+        it.setdefault("first_seen", now_utc.isoformat())
+        ledger[it["key"]] = {k: v for k, v in it.items() if k != "text"}
+    for it in fresh:
+        st = "published" if it["key"] in used else ("rejected")
+        it.update(status=st, first_seen=now_utc.isoformat(), last_run=today,
+                  reason=f"{today} 快讯" if st == "published" else f"[{it['grade']}] {it.get('why', '')}" + ("（未进前 8）" if it["grade"] in ("S", "A") else ""))
+        ledger[it["key"]] = {k: v for k, v in it.items() if k != "text"}
+    recall.save_ledger(ledger, now_utc)
+    Path("audit").mkdir(exist_ok=True)
+    Path(f"audit/{today}.md").write_text(f"# {today} 快讯审计\n\n{decision}\n\n" + brief.render_md(today, items) + "\n\n"
+                                         + "\n".join(f"- [{i['grade']}] {i['title'][:80]} {i['url']} {i.get('why', '')}" for i in fresh) + "\n", "utf-8")
+    if not items:
+        return log.info("今日轮空：%s", decision)
 
-    def _close(used_keys: set, tag: str) -> None:
-        screen.finalize(ledger, out.get("fresh", fresh), filtered, out.get("pool", []), used_keys, now_utc, tag)
-        recall.save_ledger(ledger, now_utc)
-        Path("audit").mkdir(exist_ok=True)
-        Path(f"audit/{today}.md").write_text(screen.audit_md(now_utc, health, filtered, out.get("fresh", fresh), out.get("pool", []), tag, ledger), "utf-8")
-
-    if not shortlist:
-        _close(set(), out["decision"])
-        return log.info("今日轮空：%s", out["decision"])
-
-    res, used_items, allowed_urls, target_pillar = None, [], set(), ""
-    for i, (items, pick) in enumerate(shortlist, 1):
-        texts, extra_notes = enrich_selected(items, pick.get("verify_queries") or [], model_name=str(pick.get("model_name") or ""))
-        log.info("方案 %d 主材料 %d 条，正文 %s 字，补充材料 %d 条", i, len(items), "/".join(str(len(t)) for t in texts), len(extra_notes))
-        good = [(c, t) for c, t in zip(items, texts) if len(t) >= MIN_TEXT_CHARS]
-        if not good and not extra_notes:
-            log.info("方案 %d 正文均不足 %d 字且无补充材料，换下一个", i, MIN_TEXT_CHARS)
-            continue
-        if good:
-            items, texts = [c for c, _ in good], [t for _, t in good]
-        res = write_article(client, items, pick, texts, extra_notes, tech_tree, pillars)
-        if res.get("skip") is True:
-            log.info("方案 %d 精写轮空: %s", i, res.get("reason"))
-            res = None
-            continue
-        used_items = items
-        allowed_urls = {c["url"] for c in items} | {x["url"] for x in extra_notes if x.get("url")}
-        target_pillar = resolve_pillar_key(str(pick.get("target_pillar") or ""), pillars)
-        break
-    if res is None:
-        _close(set(), "入围方案写作全部失败，轮空")
-        return log.info("入围的 %d 个方案全部失败，今日轮空。", len(shortlist))
-    _close({c["key"] for c in used_items if c.get("key")}, f"{today} 入选：{used_items[0]['title']}")
-    cand = used_items[0]
-
-    title = str(res.get("title") or "").strip()
-    raw_html = re.sub(r"(?:\s*#[\w\u4e00-\u9fff]+)+\s*$", "", str(res.get("article_html") or "").strip())
-    if not (title and raw_html):
-        raise RuntimeError(f"成稿字段缺失: {res}")
-
-    tags = [t for t in (normalize_tag(str(x)) for x in (res.get("tags") or [])) if t][:4]
-    final_html = sanitize_telegram_html(f"{raw_html}\n\n{' '.join(tags)}" if tags else raw_html, max_len=TG_LIMIT - 150, allowed_urls=allowed_urls)
-
-    # 先发网站（与旧版一致），失败不影响 Telegram
+    title = f"AI 快讯 {today}（{len(items)} 条）"
+    urls = [b["url"] for b in items]
+    final_html = sanitize_telegram_html(brief.render_tg(today, items), max_len=TG_LIMIT - 150, allowed_urls=set(urls))
     link, check_url = "", ""
     try:
         import site_builder
         now = datetime.now(LOCAL_TZ)
         slug = site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": title,
-                                     "source_url": cand["url"], "html": final_html, "tags": tags})
+                                     "source_url": urls[0], "html": final_html, "tags": ["#AI快讯"]})
         link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">网页版</a>'
         check_url = f"{PAGES_ORIGIN}p/{slug}.html"
     except Exception as exc:
         log.warning("网站生成失败: %s", exc)
     defer_file = os.environ.get("TG_DEFER_FILE", "").strip()
     if defer_file:
-        # 网站要等 workflow 推送 docs 后 Pages 才部署；先把消息存起来，部署完成（github.io 返回 200）后再发
-        Path(defer_file).write_text(json.dumps({"html": final_html, "link": link, "check_url": check_url, "title": title, "tags": tags}, ensure_ascii=False), "utf-8")
+        Path(defer_file).write_text(json.dumps({"html": final_html, "link": link, "check_url": check_url, "title": title, "tags": ["#AI快讯"]}, ensure_ascii=False), "utf-8")
         log.info("Telegram 消息已暂存，等待网站部署后发送: %s", check_url or "（无网页版）")
     else:
         send_telegram(final_html + link)
-
-    # 强制记录原始候选 URL（绝不用模型输出的 URL），确保次日去重准确
-    history.append({"date": today, "title": title, "url": cand["url"], "urls": [c["url"] for c in used_items]})
+    history.append({"date": today, "title": title, "url": urls[0], "urls": urls})
     HISTORY_FILE.write_text(json.dumps(history[-MAX_HISTORY:], ensure_ascii=False, indent=2) + "\n", "utf-8")
-
-    p_key = resolve_pillar_key(str(res.get("pillar") or ""), pillars, fallback=target_pillar)
-    if p_key in pillars:
-        pillars[p_key]["last_updated"] = today
-        pillars[p_key]["last_summary"] = str(res.get("progress_note") or title)[:120]
-    for c in (res.get("new_concepts") or []):
-        c_str = str(c).strip()
-        if c_str and c_str not in tech_tree["learned_concepts"]:
-            tech_tree["learned_concepts"].append(c_str)
-    tech_tree["learned_concepts"] = tech_tree["learned_concepts"][-80:]
-    for t in tags:
-        if t not in tech_tree["known_tags"]:
-            tech_tree["known_tags"].append(t)
-    TECH_TREE_FILE.write_text(json.dumps(tech_tree, ensure_ascii=False, indent=2) + "\n", "utf-8")
-    log.info("推送成功，已更新 history.json 与 tech_tree.json。")
+    bh += [{"date": today, "line": b["line"], "url": b["url"]} for b in items]
+    BRIEF_HISTORY.parent.mkdir(exist_ok=True)
+    BRIEF_HISTORY.write_text(json.dumps(bh[-400:], ensure_ascii=False, indent=1) + "\n", "utf-8")
+    log.info("快讯推送成功，%d 条。", len(items))
 
 
 PAGES_ORIGIN = os.environ.get("PAGES_ORIGIN", "https://sjshaj.github.io/daily-deep-article/")
