@@ -1,0 +1,60 @@
+name: Crosspost one post to selected platforms
+
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "docs/posts/<slug>.json"
+        required: true
+      platforms:
+        description: "逗号分隔：github_discussion,hatena,mataroa,livedoor,notion,wpcom,dreamwidth"
+        required: true
+        default: "github_discussion,mataroa,notion,wpcom,dreamwidth"
+
+permissions:
+  contents: read
+  discussions: write
+
+jobs:
+  crosspost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - run: pip install -r requirements.txt
+      - name: Crosspost
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_BLOG: ${{ secrets.HATENA_BLOG }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+          MATAROA_API_KEY: ${{ secrets.MATAROA_API_KEY }}
+          LIVEDOOR_ID: ${{ secrets.LIVEDOOR_ID }}
+          LIVEDOOR_BLOG: ${{ secrets.LIVEDOOR_BLOG }}
+          LIVEDOOR_API_KEY: ${{ secrets.LIVEDOOR_API_KEY }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_PARENT_ID: ${{ secrets.NOTION_PARENT_ID }}
+          WP_CLIENT_ID: ${{ secrets.WP_CLIENT_ID }}
+          WP_CLIENT_SECRET: ${{ secrets.WP_CLIENT_SECRET }}
+          WP_USER: ${{ secrets.WP_USER }}
+          WP_PASSWORD: ${{ secrets.WP_PASSWORD }}
+          WP_SITE: blindspotdispatch.wordpress.com
+          DW_USER: ${{ secrets.DW_USER }}
+          DW_API_KEY: ${{ secrets.DW_API_KEY }}
+          SLUG: ${{ inputs.slug }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          python - <<'PY'
+          import json, os, main
+          d = json.load(open(f"docs/posts/{os.environ['SLUG']}.json", encoding="utf-8"))
+          url = f"https://guji.dpdns.org/p/{d.get('slug') or os.environ['SLUG']}.html"
+          for name in [p.strip() for p in os.environ["PLATFORMS"].split(",") if p.strip()]:
+              try:
+                  getattr(main, f"_{name}_post")(d["title"], d["html"], url)
+              except Exception as exc:
+                  print(name, "failed:", exc)
+          PY
