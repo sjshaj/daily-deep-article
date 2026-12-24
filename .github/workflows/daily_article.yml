@@ -80,7 +80,7 @@ jobs:
           DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY }}
           BSKY_HANDLE: ${{ secrets.BSKY_HANDLE }}
           BSKY_APP_PASSWORD: ${{ secrets.BSKY_APP_PASSWORD }}
-          MASTODON_TOKEN: ${{ secrets.MASTODON_TOKEN }}
+
           NOSTR_SECRET_HEX: ${{ secrets.NOSTR_SECRET_HEX }}
           TELEGRAPH_TOKEN: ${{ secrets.TELEGRAPH_TOKEN }}
           TUMBLR_CONSUMER_KEY: ${{ secrets.TUMBLR_CONSUMER_KEY }}

@@ -1037,7 +1037,8 @@ def crosspost(title: str, html_text: str, url: str) -> None:
             log.info("dev.to 同步返回 %d %s", r.status_code, (r.json().get("url") if r.ok else r.text[:200]))
         except Exception as exc:
             log.warning("dev.to 同步失败（%s），不影响发布", exc)
-    mtoken, minst = os.environ.get("MASTODON_TOKEN", "").strip(), os.environ.get("MASTODON_INSTANCE", "https://mastodon.social").strip().rstrip("/")
+    mtoken, minst = "", os.environ.get("MASTODON_INSTANCE", "https://mastodon.social").strip().rstrip("/")  # 2026-12-24 账号被 mastodon.social 封停，用户要求去掉 Mastodon 同步
+    _unused = os.environ.get("MASTODON_TOKEN", "").strip(), os.environ.get("MASTODON_INSTANCE", "https://mastodon.social").strip().rstrip("/")
     if mtoken:
         try:
             r = requests.post(f"{minst}/api/v1/statuses", timeout=(5.0, 20.0),
