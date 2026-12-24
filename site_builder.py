@@ -8,6 +8,7 @@ SITE = "盲区通信"
 BASE = "https://guji.dpdns.org/"
 DESC = "无关热搜，每天只寄出一则认知盲区"
 TG_URL = "https://t.me/guji_ai_daily"
+KIT_FORM_ACTION = "https://app.kit.com/forms/10378076/subscriptions"  # Kit 免费版邮件订阅表单
 INDEXNOW_KEY = "37cc9103d1eb5e680c48c08055acfee1"  # 公开验证用，不是密钥；文件在 docs/<key>.txt
 CSS = """:root{--bg:#f6f3ec;--text:#18181b;--muted:#6b6860;--accent:#b8741e;--border:rgba(24,24,27,.12);--hover:rgba(184,116,30,.05)}
 @media(prefers-color-scheme:dark){:root{--bg:#0e0f12;--text:#ece7dc;--muted:#8c887f;--accent:#d99b38;--border:rgba(236,231,220,.12);--hover:rgba(217,155,56,.06)}}
@@ -33,7 +34,15 @@ article a,.src a{color:var(--accent);text-decoration:underline;text-decoration-t
 blockquote{margin:1.4em 0;padding-left:1em;border-left:2px solid var(--accent);color:var(--muted)}
 .tags{margin:28px 0 0;display:flex;flex-wrap:wrap;gap:8px}.tag{font-size:13px;color:var(--accent);text-decoration:none;border:1px solid var(--border);border-radius:999px;padding:2px 10px}.tag:hover{background:var(--hover)}
 ol.brief{padding-left:1.4em;margin:0}ol.brief li{margin:0 0 1.1em;padding-left:.2em}ol.brief li::marker{color:var(--accent);font-weight:600}.note{display:block;margin-top:.3em;font-size:14px;color:var(--muted);font-style:italic}
+.sf{display:flex;gap:8px;margin:14px 0 0;flex-wrap:wrap}.sf input{flex:1;min-width:180px;padding:9px 12px;font-size:15px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text)}.sf button{padding:9px 16px;font-size:15px;border:0;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer}.sfh{font-size:13px;color:var(--muted);margin:6px 0 0}
 .src{margin-top:36px;padding-top:16px;border-top:1px solid var(--border);font-size:13px;color:var(--muted)}"""
+
+
+
+def _subform() -> str:
+    return (f'<form class="sf" action="{KIT_FORM_ACTION}" method="post" target="_blank">'
+            '<input type="email" name="email_address" placeholder="你的邮箱" aria-label="邮箱" required>'
+            '<button type="submit">邮件订阅</button></form><p class="sfh">每天一封快讯，随时可退订。</p>')
 
 
 def _page(title: str, inner: str, path: str = "", desc: str = DESC, ld: dict = None) -> str:
@@ -164,7 +173,7 @@ def rebuild() -> None:
         inner = (f'<a class="back mono" href="../">← 返回{SITE}</a>'
                  f'<header class="ah"><time class="dt mono" datetime="{_iso(p)}">{html.escape(p["date"])}</time><h1 class="serif">{html.escape(p["title"])}</h1></header>'
                  f'<article>{_body(p["html"])}</article>{_chips(_tags(p), "../")}{src_html}'
-                 f'<p class="src">订阅：<a rel="noopener" target="_blank" href="{TG_URL}">Telegram 频道</a> · <a href="../feed.xml">RSS</a></p>')
+                 f'<p class="src">订阅：<a rel="noopener" target="_blank" href="{TG_URL}">Telegram 频道</a> · <a href="../feed.xml">RSS</a></p>{_subform()}')
         (DOCS / "p" / f"{p.get('slug', p['date'])}.html").write_text(_page(f"{p['title']} · {SITE}", inner, f"p/{p.get('slug', p['date'])}.html", _desc(p), _article_ld(p)), "utf-8")
     items = "".join(f'<li class="ii"><a class="lk" href="p/{html.escape(p.get("slug", p["date"]))}.html"><span class="dt mono">{html.escape(p["date"])}</span><span class="it serif">{html.escape(p["title"])}</span></a></li>' for p in posts)
     lst = f'<ul class="il">{items}</ul>' if posts else '<p class="empty">还没有文章。</p>'
@@ -181,7 +190,7 @@ def rebuild() -> None:
         li = "".join(f'<li class="ii"><a class="lk" href="../p/{html.escape(x.get("slug", x["date"]))}.html"><span class="dt mono">{html.escape(x["date"])}</span><span class="it serif">{html.escape(x["title"])}</span></a></li>' for x in ps)
         inner = (f'<a class="back mono" href="../">← 返回{SITE}</a><header class="ah"><span class="dt mono">{len(ps)} 篇</span><h1 class="serif">{html.escape(t)}</h1></header><ul class="il">{li}</ul>')
         (tdir / f"{_tag_file(t)}.html").write_text(_page(f"{t} · {SITE}", inner, f"t/{quote(_tag_file(t))}.html", f"{SITE}里标记为 {t} 的文章"), "utf-8")
-    head = f'<header class="mh"><img class="av" src="avatar.png" width="64" height="64" alt="{SITE}"><div class="eb mono">BLINDSPOT DISPATCH</div><h1 class="serif">{SITE}</h1><p class="tl">{DESC}</p><p class="tl"><a class="sub" href="{TG_URL}" rel="noopener" target="_blank">Telegram 频道</a> · <a class="sub" href="feed.xml">RSS</a></p></header>'
+    head = f'<header class="mh"><img class="av" src="avatar.png" width="64" height="64" alt="{SITE}"><div class="eb mono">BLINDSPOT DISPATCH</div><h1 class="serif">{SITE}</h1><p class="tl">{DESC}</p><p class="tl"><a class="sub" href="{TG_URL}" rel="noopener" target="_blank">Telegram 频道</a> · <a class="sub" href="feed.xml">RSS</a></p>{_subform()}</header>'
     (DOCS / "index.html").write_text(_page(SITE, head + lst), "utf-8")
     urls = [(BASE, posts[0]["date"] if posts else None)] + [(f"{BASE}p/{p.get('slug', p['date'])}.html", p["date"]) for p in posts] + [(f"{BASE}t/{quote(_tag_file(t))}.html", ps[0]["date"]) for t, ps in by_tag.items()]
     sm = "".join(f"<url><loc>{u}</loc>" + (f"<lastmod>{d}</lastmod>" if d else "") + "</url>" for u, d in urls)

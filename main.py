@@ -1148,6 +1148,25 @@ def _tg_to_md(html_text: str, title: str) -> str:
     return _h.unescape(s).strip()
 
 
+KIT_FORM_ID = "10378076"
+
+
+def _kit_post(title: str, html_text: str, url: str) -> None:
+    """邮件订阅：通过 Kit（免费版，1 万订阅者内）给所有订阅者群发当天快讯。没配 KIT_API_KEY 就跳过。"""
+    key = os.environ.get("KIT_API_KEY", "").strip()
+    if not key:
+        return
+    content = (render.to_html(render.parse(html_text), url)
+               + f'<p><a href="{url}">在网页上阅读</a>　·　<a href="https://guji.dpdns.org/">盲区通信</a></p>')
+    send_at = (datetime.now(timezone.utc) + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    r = requests.post("https://api.kit.com/v4/broadcasts", timeout=(5.0, 30.0),
+                      headers={"X-Kit-Api-Key": key, "Content-Type": "application/json"},
+                      json={"subject": title[:150], "content": content, "description": title[:150],
+                            "preview_text": render.to_plain(render.parse(html_text), 120),
+                            "public": False, "send_at": send_at})  # 不传 subscriber_filter 即默认发给全部订阅者
+    log.info("Kit 邮件群发返回 %d %s", r.status_code, r.text[:200] if not r.ok else r.json().get("broadcast", {}).get("id"))
+
+
 def crosspost(title: str, html_text: str, url: str) -> None:
     """同步到 dev.to（canonical 指回原文）和 Bluesky（标题 + 链接卡片）；没配密钥就跳过，失败只记日志。"""
     key = os.environ.get("DEVTO_API_KEY", "").strip()
@@ -1172,7 +1191,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
     probs = render.validate(html_text, url)
-    body_fns = (_telegraph_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post, _dreamwidth_post)
+    body_fns = (_telegraph_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post, _dreamwidth_post, _kit_post)
     if probs:  # 排版自检不过：带正文的平台全部跳过，只发链接型平台，避免把乱排版发出去
         log.warning("排版自检未通过，跳过带正文的平台：%s", "；".join(probs[:5]))
     for fn in (_nostr_post, _tumblr_post) + (() if probs else body_fns):

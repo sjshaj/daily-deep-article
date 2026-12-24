@@ -111,6 +111,7 @@ jobs:
           WP_TOKEN: ${{ secrets.WP_TOKEN }}
           DW_USER: ${{ secrets.DW_USER }}
           DW_API_KEY: ${{ secrets.DW_API_KEY }}
+          KIT_API_KEY: ${{ secrets.KIT_API_KEY }}
           TZ_OFFSET_HOURS: "8"
         run: |
           F="${{ runner.temp }}/tg_pending.json"
