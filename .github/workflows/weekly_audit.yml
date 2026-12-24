@@ -1,0 +1,30 @@
+name: Weekly miss audit
+on:
+  schedule:
+    - cron: "0 2 * * 0"   # 每周日 10:00 北京时间；审计只读台账，偶尔提前或延后不影响每日发文
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - run: pip install -r requirements.txt
+      - env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PRIMARY_MODEL: ${{ vars.PRIMARY_MODEL }}
+          FALLBACK_MODEL: ${{ vars.FALLBACK_MODEL }}
+        run: python weekly_audit.py
+      - run: |
+          git add -A audit || true
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "weekly audit [skip ci]" && git push || true

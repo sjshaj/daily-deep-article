@@ -20,7 +20,7 @@ concurrency:
 jobs:
   generate-and-push:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -42,6 +42,9 @@ jobs:
       - name: Run cognitive pipeline
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          ZRO_API_KEY: ${{ secrets.ZRO_API_KEY }}
+          HOLLOW_API_KEY: ${{ secrets.HOLLOW_API_KEY }}
           YUANBAO_API_KEY: ${{ secrets.YUANBAO_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -58,7 +61,7 @@ jobs:
       - name: Commit and push updated history.json, tech_tree.json and site (docs/)
         if: always()
         run: |
-          git add -A history.json tech_tree.json docs
+          git add -A history.json tech_tree.json docs data audit
           if git diff --cached --quiet; then
             echo "State unchanged, skipping commit."
           else

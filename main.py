@@ -341,7 +341,8 @@ def collect_candidates(seen_urls: set[str], recent_titles: list[str], deadline: 
     return deduped
 
 
-_THINK_FALLBACK: set[str] = set()  # 不接受 thinking_budget 的模型，改用 thinking_level
+_THINK_FALLBACK: set[str] = set()
+_DAY_EXHAUSTED: set[str] = set()  # 当天免费额度用完的模型，本次运行不再尝试  # 不接受 thinking_budget 的模型，改用 thinking_level
 
 
 def _thinking(model: str, budget: int) -> Any:
@@ -379,7 +380,10 @@ class _AllOverloaded(Exception):
 def _call_gemini_round(client: genai.Client, prompt: str, temp: float, max_tokens: int, thinking_budget: int) -> dict[str, Any]:
     last_err: Exception | None = None
     all_overloaded = True
-    for model in (PRIMARY_MODEL, FALLBACK_MODEL):
+    models = [m for m in (PRIMARY_MODEL, FALLBACK_MODEL) if m not in _DAY_EXHAUSTED]
+    if not models:
+        raise RuntimeError("主备模型今日免费额度均已用完（PerDay 429）")
+    for model in models:
         attempt, overloaded = 0, 0
         while attempt < 2:
             try:
@@ -404,6 +408,11 @@ def _call_gemini_round(client: genai.Client, prompt: str, temp: float, max_token
                     log.warning("模型 %s 不接受 thinking_budget，改用 thinking_level 重试", model)
                     _THINK_FALLBACK.add(model)
                     continue  # 不计入重试次数
+                if "PerDay" in msg:
+                    log.warning("模型 %s 今日免费额度已用完，换下一个模型", model)
+                    _DAY_EXHAUSTED.add(model)
+                    last_err, all_overloaded = exc, False
+                    break
                 log.warning("模型 %s 第 %d 次失败: %s", model, attempt + 1, exc)
                 last_err = exc
                 attempt += 1
@@ -607,143 +616,245 @@ def write_article(client: genai.Client, cands: list[dict[str, str]], pick: dict[
 
 
 
-def main() -> None:
-    if not os.environ.get("GEMINI_API_KEY", "").strip():
-        raise RuntimeError("缺少 GEMINI_API_KEY")
+def zhipu_json(prompt: str) -> dict[str, Any]:
+    """智谱免费 GLM-4.7-Flash（开思考），用于批量初筛打分，不占 Gemini 每日 20 次额度。访问量过大(1305)时退避重试。"""
+    key = os.environ.get("ZHIPU_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("缺少 ZHIPU_API_KEY")
+    last = ""
+    for k in range(6):
+        try:
+            r = requests.post("https://open.bigmodel.cn/api/paas/v4/chat/completions", headers={"Authorization": f"Bearer {key}"}, timeout=(10, 600),
+                              json={"model": os.environ.get("ZHIPU_MODEL", "").strip() or "glm-4.7-flash", "temperature": 0.3, "max_tokens": 30000,
+                                    "thinking": {"type": "enabled"}, "response_format": {"type": "json_object"},
+                                    "messages": [{"role": "user", "content": prompt}]}).json()
+            if "choices" in r:
+                txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (r["choices"][0]["message"].get("content") or "").strip()))
+                data = json.loads(txt)
+                if isinstance(data, dict):
+                    return data
+            last = str(r.get("error") or r)[:200]
+        except Exception as exc:
+            last = str(exc)[:200]
+        log.warning("智谱第 %d 次失败: %s", k + 1, last)
+        time.sleep(15 * (k + 1))
+    raise RuntimeError(f"智谱失败: {last}")
 
+
+def hollow_json(prompt: str) -> dict[str, Any]:
+    """Hollow API 中转（new-api）的免费组 gpt-6.2-sol：批量打分首选。第三方中转随时可能失效，失败即交给 Zro/智谱。"""
+    key = os.environ.get("HOLLOW_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("缺少 HOLLOW_API_KEY")
+    last = ""
+    for k in range(10):
+        try:
+            r = requests.post("https://hollow.kz.ci/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 300),
+                              json={"model": os.environ.get("HOLLOW_MODEL", "").strip() or "gpt-6.2-sol", "max_tokens": 16000,
+                                    "response_format": {"type": "json_object"}, "messages": [{"role": "user", "content": prompt}]})
+            if r.status_code == 200:
+                txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (r.json()["choices"][0]["message"].get("content") or "").strip()))
+                data = json.loads(txt)
+                if isinstance(data, dict):
+                    return data
+            last = f"{r.status_code} {r.text[:200]}"
+            if r.status_code in (401, 402, 403):
+                break
+        except Exception as exc:
+            last = str(exc)[:200]
+        log.warning("Hollow 第 %d 次失败: %s", k + 1, last)
+        time.sleep(min(15 * (k + 1), 90))  # 排队满/524 时耐心等，不换其他模型（用户 2026-12-23）
+    raise RuntimeError(f"Hollow 失败: {last}")
+
+
+def astra_json(prompt: str) -> dict[str, Any]:
+    """Hollow 免费组 gpt-6.3-astra（/v1/responses，每用户 3 RPM、每天 $90 单独额度）：全局复评首选，省下 Gemini 给写作。"""
+    key = os.environ.get("HOLLOW_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("缺少 HOLLOW_API_KEY")
+    last = ""
+    for k in range(5):
+        try:
+            r = requests.post("https://hollow.kz.ci/v1/responses", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 600),
+                              json={"model": "gpt-6.3-astra", "max_output_tokens": 16000, "input": prompt + "\n\n只输出 JSON，不要任何其他文字。"})
+            d = r.json()
+            if r.status_code == 200 and d.get("output"):
+                txt = "".join(c.get("text", "") for o in d["output"] for c in (o.get("content") or []) if isinstance(c, dict))
+                txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", txt.strip()))
+                data = json.loads(txt[txt.find("{"): txt.rfind("}") + 1])
+                if isinstance(data, dict):
+                    return data
+            last = f"{r.status_code} {str(d.get('error') or d)[:200]}"
+            if r.status_code in (401, 402, 403):
+                break
+        except Exception as exc:
+            last = str(exc)[:200]
+        log.warning("Astra 第 %d 次失败: %s", k + 1, last)
+        m = re.search(r"retry in (\d+)s", last)
+        time.sleep(min(int(m.group(1)) + 2, 60) if m else 15)
+    raise RuntimeError(f"Astra 失败: {last}")
+
+
+def rerank_scorer(gemini_llm):
+    """全局复评：gpt-6.2-sol → Gemini。不用 Astra（全站排队太久，用户 2026-12-23 决定）。"""
+    if not os.environ.get("HOLLOW_API_KEY"):
+        return gemini_llm
+    def run(prompt: str) -> dict[str, Any]:
+        for name, fn in (("gpt-6.2-sol", hollow_json),):
+            try:
+                return fn(prompt)
+            except Exception as exc:
+                log.warning("复评 %s 失败，换下一个：%s", name, exc)
+        return gemini_llm(prompt)
+    return run
+
+
+def zro_json(prompt: str) -> dict[str, Any]:
+    """Zro（MoonMath）免费 DeepSeek V4.1 Flash：批量初筛首选，快且分数拉得开。失败交给智谱兜底。"""
+    key = os.environ.get("ZRO_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("缺少 ZRO_API_KEY")
+    last = ""
+    for k in range(3):
+        try:
+            r = requests.post("https://zro.moonmath.ai/v1/chat/completions", headers={"Authorization": f"Bearer {key}"}, timeout=(10, 300),
+                              json={"model": "deepseek-v4.1-flash", "temperature": 0.3, "max_tokens": 16000, "response_format": {"type": "json_object"},
+                                    "messages": [{"role": "user", "content": prompt}]})
+            if r.status_code == 200:
+                txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (r.json()["choices"][0]["message"].get("content") or "").strip()))
+                data = json.loads(txt)
+                if isinstance(data, dict):
+                    return data
+            last = f"{r.status_code} {r.text[:200]}"
+            if r.status_code in (401, 402, 403):
+                break
+        except Exception as exc:
+            last = str(exc)[:200]
+        log.warning("Zro 第 %d 次失败: %s", k + 1, last)
+        time.sleep(10 * (k + 1))
+    raise RuntimeError(f"Zro 失败: {last}")
+
+
+def batch_scorer():
+    """批量打分：只用 Hollow gpt-6.2-sol（长重试）；都没配置时返回 None（退回 Gemini 大批次）。"""
+    fns = [hollow_json] if os.environ.get("HOLLOW_API_KEY") else []  # 只用 Hollow gpt-6.2-sol，不换 Zro/智谱（用户 2026-12-23）
+    if not fns:
+        return None
+    def run(prompt: str) -> dict[str, Any]:
+        err = None
+        for f in fns:
+            try:
+                return f(prompt)
+            except Exception as exc:
+                err = exc
+                log.warning("批量打分模型失败，换下一个：%s", exc)
+        raise err
+    return run
+
+
+def send_private(text: str) -> None:
+    """只发给 TELEGRAM_CHAT_ID 里的私聊（正数 id），不发频道。"""
+    tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    ids = [x.strip() for x in os.environ.get("TELEGRAM_CHAT_ID", "").split(",") if x.strip().isdigit()]
+    for cid in ids:
+        try:
+            requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": cid, "text": text[:4000], "disable_web_page_preview": True}, timeout=15)
+        except Exception as exc:
+            log.warning("私聊告警发送失败: %s", exc)
+
+
+BRIEF_HISTORY = Path("data/brief_history.json")
+
+
+def main() -> None:
+    """每日快讯（2026-12-24 起取代每日长文）：召回 → 硬过滤 → S/A/X 分档 → 最多 8 条一句话快讯 → 网站 + Telegram + 同步平台。"""
+    import recall, screen, brief
     today = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")
     history = [x for x in load_json(HISTORY_FILE, []) if isinstance(x, dict) and x.get("url")]
     force_run = os.environ.get("FORCE_RUN", "").strip().lower() in ("1", "true", "yes")
     if not force_run and any(x.get("date") == today for x in history):
         return log.info("今日 (%s) 已推送过，自动跳过（避免重复发送）。", today)
+    bh = load_json(BRIEF_HISTORY, None)
+    if not isinstance(bh, list):
+        bh = [{"date": x["date"], "line": x.get("title", ""), "url": x["url"]} for x in history[-30:]]
 
-    tech_tree = load_json(TECH_TREE_FILE, {"pillars": {}, "learned_concepts": [], "known_tags": []})
-    recent_titles = [x.get("title", "") for x in history[-RECENT_DEDUP:] if x.get("title")]
+    seen = {x["url"].strip() for x in history if x.get("url")} | {str(u).strip() for x in history for u in (x.get("urls") or [])} | {x.get("url", "") for x in bh}
+    now_utc = datetime.now(timezone.utc)
+    reg = recall.load_registry()
+    ledger = recall.load_ledger()
+    fresh, filtered, health = recall.recall(reg, now_utc, ledger, extra_seen=seen)
+    log.info("召回：新条目 %d，规则过滤 %d，台账已有 %d", len(fresh), len(filtered), len(ledger))
+    alerts = [f"{k}: {h['error'] or str(h['age_days']) + ' 天未更新'}" for k, h in health.items() if h["alert"]]
+    if alerts:
+        log.warning("信源告警: %s", "；".join(alerts))
+        send_private("盲区通信信源告警\n" + "\n".join(alerts))
 
-    seen = {x["url"].strip() for x in history if x.get("url")} | {str(u).strip() for x in history for u in (x.get("urls") or [])}
-    candidates = collect_candidates(seen, recent_titles)
-    if not candidates:
-        return log.info("无新增候选，静默结束。")
+    gem = None
+    if os.environ.get("GEMINI_API_KEY", "").strip():
+        client = genai.Client()
+        gem = lambda p: call_gemini_json(client, p, temp=0.2, max_tokens=16384, thinking_budget=0)
 
-    client = genai.Client()
-    pillars = tech_tree.get("pillars", {})
-    pillar_status = {k: {"name": v.get("name"), "last_updated": v.get("last_updated")} for k, v in pillars.items()}
-    compact = [{"source": c["source"], "title": c["title"], "url": c["url"], "published": c.get("published", ""), "summary": c["summary"]} for c in candidates]
-    # 第三方实测雷达给的是摘要短句，初筛需要看到更多正文才能判断有没有测试过程和样本数据
-    for c, x in zip(candidates, compact):
-        if c.get("kind") == EVAL_KIND:
-            x["kind"] = EVAL_KIND
-            x["summary"] = clean_text(c.get("raw_passage") or c["summary"], 900)
+    def llm(prompt: str) -> dict:
+        try:
+            return hollow_json(prompt)
+        except Exception as exc:
+            if not gem:
+                raise
+            log.warning("Hollow 失败（%s），改用 Gemini", exc)
+            return gem(prompt)
 
-    screen = call_gemini_json(client, (
-        f"今天是 {today}。你是专注于【AI 大模型与非 LLM 流派（如世界模型/JEPA）+ 物理机器人（具身智能）】的前沿认知主编。\n"
-        f"当前技术树各板块上次更新时间：{json.dumps(pillar_status, ensure_ascii=False)}。\n"
-        f"近期已写标题：{json.dumps(recent_titles, ensure_ascii=False)}。\n"
-        "请从候选列表中按优先级给出最多 3 个选题方案（拒绝纯融资通稿、口水新闻、过时旧文和无实质内容的小仓库；若全部无实质进展则 skip）。\n"
-        "硬性规则：直接剔除所有客户案例、企业落地宣传和合作通稿（包括某公司用某模型提效、某企业接入/部署、战略合作、产品商业化推广等），无论来自哪家机构都不得入选；只保留三类：新模型发布、底层架构/算法突破、真机工程进展。\n"
-        "头部实验室新模型优先：OpenAI、Anthropic、Google DeepMind、Meta、DeepSeek、Qwen 等官方发布的新模型或旗舰升级（含以计划/项目/产品形式推出、标题为 Introducing/发布 某新模型或新能力的官方帖，如新的 GPT/Claude/Gemini 版本），近 7 天内且近期标题未写过的，排在第一位；这类官方发布不算合作通稿，即使摘要提到企业或合作伙伴也不得剔除。涉及机器人/具身能力的新模型优先于纯文本能力。\n"
-        "第三方实测（source 以“第三方实测雷达”开头、kind=第三方实测 的候选）从严：只有摘要里写明具体测试过程（测什么、怎么测、和谁对比）并给出样本数据（样本数/题目数/成功率等具体数字）的才准入围；只有观感、截图转述、标题党、没有样本数的一律剔除。\n"
-        "每个选题方案只对应一个具体、窄的技术问题（focus，30 字内，例如“MoE 推理时的 KV 缓存压缩”，不要写“本周大模型进展”这种宽题目）。"
-        "一个方案可以包含 1-4 条候选（items），可以来自不同机构，前提是它们确实在讲同一个技术问题、放在一起能把这个问题讲得更透；只有一条够好就只放一条，不要为凑数硬拼。以质量为准，优先最近发布、最具实质技术/工程推进、能补齐长期未更新板块的。\n"
-        "每个方案同时输出 1-2 个简短中文关键词（每个不超过 15 字）用于核查真实工程边界、开源代码或真机实测水位的搜索词（verify_queries）。\n"
-        f"候选：{json.dumps(compact, ensure_ascii=False)}\n"
-        '严格输出 JSON：{"skip":true,"reason":"..."} 或 {"skip":false,"topics":[{"focus":"具体技术问题","items":["原样URL1","原样URL2"],"target_pillar":"板块英文key","verify_queries":["词1","词2"],"model_name":"若本方案讲的是某个新模型，填带版本号的模型名，否则填空字符串"}]}（topics 按优先级排序，最多 3 个）'
-    ), temp=0.2, max_tokens=8192, thinking_budget=0)
-    if screen.get("skip") is True:
-        return log.info("初筛轮空: %s", screen.get("reason"))
+    screen.fetch_texts(fresh, reg)
+    brief.grade_batches(fresh, bh, now_utc, llm)
+    cands = [i for i in fresh if i["grade"] in ("S", "A") and i["line"]]
+    try:
+        items = brief.compose(cands, bh, now_utc, llm)
+    except Exception as exc:
+        log.warning("成稿失败：%s", exc)
+        items = []
+    used = {k for b in items for k in b["keys"]}
+    cnt = {g: sum(1 for i in fresh if i["grade"] == g) for g in "SAX?"}
+    decision = f"分档 S {cnt['S']} / A {cnt['A']} / 淘汰 {cnt['X']} / 未返回 {cnt['?']}；快讯 {len(items)} 条"
+    log.info("%s", decision)
+    for it in filtered:
+        it.setdefault("first_seen", now_utc.isoformat())
+        ledger[it["key"]] = {k: v for k, v in it.items() if k != "text"}
+    for it in fresh:
+        st = "published" if it["key"] in used else ("rejected")
+        it.update(status=st, first_seen=now_utc.isoformat(), last_run=today,
+                  reason=f"{today} 快讯" if st == "published" else f"[{it['grade']}] {it.get('why', '')}" + ("（未进前 8）" if it["grade"] in ("S", "A") else ""))
+        ledger[it["key"]] = {k: v for k, v in it.items() if k != "text"}
+    recall.save_ledger(ledger, now_utc)
+    Path("audit").mkdir(exist_ok=True)
+    Path(f"audit/{today}.md").write_text(f"# {today} 快讯审计\n\n{decision}\n\n" + brief.render_md(today, items) + "\n\n"
+                                         + "\n".join(f"- [{i['grade']}] {i['title'][:80]} {i['url']} {i.get('why', '')}" for i in fresh) + "\n", "utf-8")
+    if not items:
+        return log.info("今日轮空：%s", decision)
 
-    picks = screen.get("topics") or screen.get("candidates")
-    if not isinstance(picks, list):
-        picks = [screen] if screen.get("selected_url") or screen.get("items") else []
-    by_url = {x["url"]: x for x in candidates}
-    shortlist = []
-    for pk in picks:
-        if not isinstance(pk, dict):
-            continue
-        urls = pk.get("items") if isinstance(pk.get("items"), list) else [pk.get("selected_url")]
-        items, seen_u = [], set()
-        for u in urls:
-            u = str(u or "").strip()
-            if u in by_url and u not in seen_u:
-                seen_u.add(u)
-                items.append(by_url[u])
-        if items:
-            shortlist.append((items[:MAX_ITEMS_PER_TOPIC], pk))
-        if len(shortlist) >= MAX_TRIES:
-            break
-    if not shortlist:
-        return log.info("初筛未匹配到有效 URL，轮空。")
-    for i, (items, pk) in enumerate(shortlist, 1):
-        log.info("初筛入围 %d: 【%s】%s", i, pk.get("focus") or "", " || ".join(f"{c['title']} | {c['url']}" for c in items))
-
-    res, used_items, allowed_urls, target_pillar = None, [], set(), ""
-    for i, (items, pick) in enumerate(shortlist, 1):
-        texts, extra_notes = enrich_selected(items, pick.get("verify_queries") or [], model_name=str(pick.get("model_name") or ""))
-        log.info("方案 %d 主材料 %d 条，正文 %s 字，补充材料 %d 条", i, len(items), "/".join(str(len(t)) for t in texts), len(extra_notes))
-        good = [(c, t) for c, t in zip(items, texts) if len(t) >= MIN_TEXT_CHARS]
-        if not good and not extra_notes:
-            log.info("方案 %d 正文均不足 %d 字且无补充材料，换下一个", i, MIN_TEXT_CHARS)
-            continue
-        if good:
-            items, texts = [c for c, _ in good], [t for _, t in good]
-        res = write_article(client, items, pick, texts, extra_notes, tech_tree, pillars)
-        if res.get("skip") is True:
-            log.info("方案 %d 精写轮空: %s", i, res.get("reason"))
-            res = None
-            continue
-        used_items = items
-        allowed_urls = {c["url"] for c in items} | {x["url"] for x in extra_notes if x.get("url")}
-        target_pillar = resolve_pillar_key(str(pick.get("target_pillar") or ""), pillars)
-        break
-    if res is None:
-        return log.info("入围的 %d 个方案全部失败，今日轮空。", len(shortlist))
-    cand = used_items[0]
-
-    title = str(res.get("title") or "").strip()
-    raw_html = re.sub(r"(?:\s*#[\w\u4e00-\u9fff]+)+\s*$", "", str(res.get("article_html") or "").strip())
-    if not (title and raw_html):
-        raise RuntimeError(f"成稿字段缺失: {res}")
-
-    tags = [t for t in (normalize_tag(str(x)) for x in (res.get("tags") or [])) if t][:4]
-    final_html = sanitize_telegram_html(f"{raw_html}\n\n{' '.join(tags)}" if tags else raw_html, max_len=TG_LIMIT - 150, allowed_urls=allowed_urls)
-
-    # 先发网站（与旧版一致），失败不影响 Telegram
+    title = f"AI 快讯 {today}（{len(items)} 条）"
+    urls = [b["url"] for b in items]
+    final_html = sanitize_telegram_html(brief.render_tg(today, items), max_len=TG_LIMIT - 150, allowed_urls=set(urls))
     link, check_url = "", ""
     try:
         import site_builder
         now = datetime.now(LOCAL_TZ)
         slug = site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": title,
-                                     "source_url": cand["url"], "html": final_html, "tags": tags})
+                                     "source_url": urls[0], "html": final_html, "tags": ["#AI快讯"]})
         link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">网页版</a>'
         check_url = f"{PAGES_ORIGIN}p/{slug}.html"
     except Exception as exc:
         log.warning("网站生成失败: %s", exc)
     defer_file = os.environ.get("TG_DEFER_FILE", "").strip()
     if defer_file:
-        # 网站要等 workflow 推送 docs 后 Pages 才部署；先把消息存起来，部署完成（github.io 返回 200）后再发
-        Path(defer_file).write_text(json.dumps({"html": final_html, "link": link, "check_url": check_url, "title": title, "tags": tags}, ensure_ascii=False), "utf-8")
+        Path(defer_file).write_text(json.dumps({"html": final_html, "link": link, "check_url": check_url, "title": title, "tags": ["#AI快讯"]}, ensure_ascii=False), "utf-8")
         log.info("Telegram 消息已暂存，等待网站部署后发送: %s", check_url or "（无网页版）")
     else:
         send_telegram(final_html + link)
-
-    # 强制记录原始候选 URL（绝不用模型输出的 URL），确保次日去重准确
-    history.append({"date": today, "title": title, "url": cand["url"], "urls": [c["url"] for c in used_items]})
+    history.append({"date": today, "title": title, "url": urls[0], "urls": urls})
     HISTORY_FILE.write_text(json.dumps(history[-MAX_HISTORY:], ensure_ascii=False, indent=2) + "\n", "utf-8")
-
-    p_key = resolve_pillar_key(str(res.get("pillar") or ""), pillars, fallback=target_pillar)
-    if p_key in pillars:
-        pillars[p_key]["last_updated"] = today
-        pillars[p_key]["last_summary"] = str(res.get("progress_note") or title)[:120]
-    for c in (res.get("new_concepts") or []):
-        c_str = str(c).strip()
-        if c_str and c_str not in tech_tree["learned_concepts"]:
-            tech_tree["learned_concepts"].append(c_str)
-    tech_tree["learned_concepts"] = tech_tree["learned_concepts"][-80:]
-    for t in tags:
-        if t not in tech_tree["known_tags"]:
-            tech_tree["known_tags"].append(t)
-    TECH_TREE_FILE.write_text(json.dumps(tech_tree, ensure_ascii=False, indent=2) + "\n", "utf-8")
-    log.info("推送成功，已更新 history.json 与 tech_tree.json。")
+    bh += [{"date": today, "line": b["line"], "url": b["url"]} for b in items]
+    BRIEF_HISTORY.parent.mkdir(exist_ok=True)
+    BRIEF_HISTORY.write_text(json.dumps(bh[-400:], ensure_ascii=False, indent=1) + "\n", "utf-8")
+    log.info("快讯推送成功，%d 条。", len(items))
 
 
 PAGES_ORIGIN = os.environ.get("PAGES_ORIGIN", "https://sjshaj.github.io/daily-deep-article/")

@@ -1,0 +1,35 @@
+name: Replay screening (branch only)
+on:
+  push:
+    branches: [refactor-recall]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  replay:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - run: pip install -r requirements.txt
+      - name: Replay
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REPLAY_PHASE: ${{ contains(github.event.head_commit.message, 'phase:rerank') && 'rerank' || 'score' }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          ZRO_API_KEY: ${{ secrets.ZRO_API_KEY }}
+          HOLLOW_API_KEY: ${{ secrets.HOLLOW_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRIMARY_MODEL: ${{ vars.PRIMARY_MODEL }}
+          FALLBACK_MODEL: ${{ vars.FALLBACK_MODEL }}
+        run: python replay_brief.py
+      - name: Save report
+        if: always()
+        run: |
+          for f in replay_brief.md data/replay_brief_ledger.jsonl; do [ -e "$f" ] && git add -f "$f"; done
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "replay report [skip ci]" && (git pull --rebase -q || true) && git push || true
