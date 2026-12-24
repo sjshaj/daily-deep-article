@@ -97,6 +97,8 @@ jobs:
           LIVEDOOR_ID: ${{ secrets.LIVEDOOR_ID }}
           LIVEDOOR_BLOG: ${{ secrets.LIVEDOOR_BLOG }}
           LIVEDOOR_API_KEY: ${{ secrets.LIVEDOOR_API_KEY }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_PARENT_ID: ${{ secrets.NOTION_PARENT_ID }}
           TZ_OFFSET_HOURS: "8"
         run: |
           F="${{ runner.temp }}/tg_pending.json"

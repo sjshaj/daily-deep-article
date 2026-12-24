@@ -999,6 +999,31 @@ def _tumblr_post(title: str, html_text: str, url: str) -> None:
     log.info("Tumblr 返回 %d", r.status_code)
 
 
+def _notion_post(title: str, html_text: str, url: str) -> None:
+    """在已公开发布的 Notion 页面下新建子页（子页随父页公开）。"""
+    tok, parent = os.environ.get("NOTION_TOKEN", "").strip(), os.environ.get("NOTION_PARENT_ID", "").strip()
+    if not (tok and parent):
+        return
+    def rich(text: str) -> list:
+        out, pos = [], 0
+        for m in re.finditer(r"\[([^\]]+)\]\((https?://[^)]+)\)", text):
+            if m.start() > pos:
+                out.append({"type": "text", "text": {"content": text[pos:m.start()][:2000]}})
+            out.append({"type": "text", "text": {"content": m.group(1)[:2000], "link": {"url": m.group(2)}}})
+            pos = m.end()
+        if pos < len(text):
+            out.append({"type": "text", "text": {"content": text[pos:][:2000]}})
+        return out[:100]
+    md = _tg_to_md(html_text, title) + f"\n\n原文：[{url}]({url})\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
+    blocks = [{"object": "block", "type": "paragraph", "paragraph": {"rich_text": rich(para.strip())}}
+              for para in md.split("\n\n") if para.strip()][:100]
+    r = requests.post("https://api.notion.com/v1/pages", timeout=(5.0, 30.0),
+                      headers={"Authorization": f"Bearer {tok}", "Notion-Version": "2022-06-28"},
+                      json={"parent": {"page_id": parent}, "properties": {"title": {"title": [{"text": {"content": title[:200]}}]}},
+                            "children": blocks})
+    log.info("Notion 返回 %d %s", r.status_code, (r.json().get("url") if r.ok else r.text[:200]))
+
+
 def _mataroa_post(title: str, html_text: str, url: str) -> None:
     key = os.environ.get("MATAROA_API_KEY", "").strip()
     if not key:
@@ -1116,7 +1141,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
             log.info("Mastodon 发布返回 %d", r.status_code)
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
-    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post):
+    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post):
         try:
             fn(title, html_text, url)
         except Exception as exc:
