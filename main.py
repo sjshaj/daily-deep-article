@@ -1042,28 +1042,75 @@ def _wpcom_post(title: str, html_text: str, url: str) -> None:
     log.info("WordPress.com 返回 %d %s", r.status_code, (r.json().get("URL") if r.ok else r.text[:160]))
 
 
+def _notion_blocks(html_text: str, url: str) -> list:
+    """把快讯 HTML 转成 Notion 原生块：每条一个编号列表项（正文 + 灰色话题标签），补充说明作为灰色斜体子段落。"""
+    import html as _h
+    def rt(text: str, **ann) -> dict:
+        d = {"type": "text", "text": {"content": text[:2000]}}
+        if ann:
+            d["annotations"] = ann
+        return d
+    def inline(frag: str) -> list:
+        out, pos = [], 0
+        frag = re.sub(r"</?b>", "", frag)
+        for m in re.finditer(r'<a [^>]*href="([^"]+)"[^>]*>(.*?)</a>', frag, flags=re.S):
+            if m.start() > pos:
+                t = _h.unescape(re.sub(r"<[^>]+>", "", frag[pos:m.start()]))
+                if t:
+                    out.append(rt(t))
+            out.append({"type": "text", "text": {"content": _h.unescape(m.group(2))[:2000], "link": {"url": m.group(1)}}})
+            pos = m.end()
+        t = _h.unescape(re.sub(r"<[^>]+>", "", frag[pos:]))
+        if t:
+            out.append(rt(t))
+        return out
+    blocks, s = [], re.sub(r"^<b>[^<]*</b>\s*", "", html_text.strip())
+    for raw in s.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = re.match(r"^\d+\.\s*(?:\[[A-Z]\]\s*)?(.*)$", line)
+        if m:
+            body = m.group(1)
+            tm = re.search(r"((?:\s*#[\w\u4e00-\u9fff]+)+)\s*$", body)
+            tags = tm.group(1).strip() if tm else ""
+            body = body[:tm.start()] if tm else body
+            rich = inline(body.strip())
+            if tags:
+                rich.append(rt("  " + tags, color="gray"))
+            blocks.append({"object": "block", "type": "numbered_list_item", "numbered_list_item": {"rich_text": rich[:100]}})
+            continue
+        im = re.match(r"^<i>(.*)</i>$", line, flags=re.S)
+        if im and blocks and blocks[-1]["type"] == "numbered_list_item":
+            note = {"object": "block", "type": "paragraph",
+                    "paragraph": {"rich_text": [rt(_h.unescape(re.sub(r"<[^>]+>", "", im.group(1))), italic=True, color="gray")]}}
+            blocks[-1]["numbered_list_item"].setdefault("children", []).append(note)
+            continue
+        blocks.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": inline(line)[:100]}})
+    blocks.append({"object": "block", "type": "divider", "divider": {}})
+    blocks.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": [
+        rt("原文："), {"type": "text", "text": {"content": url, "link": {"url": url}}},
+        rt("　·　每日更新："), {"type": "text", "text": {"content": "Telegram 频道", "link": {"url": "https://t.me/guji_ai_daily"}}}]}})
+    return blocks[:100]
+
+
 def _notion_post(title: str, html_text: str, url: str) -> None:
     """在已公开发布的 Notion 页面下新建子页（子页随父页公开）。"""
     tok, parent = os.environ.get("NOTION_TOKEN", "").strip(), os.environ.get("NOTION_PARENT_ID", "").strip()
     if not (tok and parent):
         return
-    def rich(text: str) -> list:
-        out, pos = [], 0
-        for m in re.finditer(r"\[([^\]]+)\]\((https?://[^)]+)\)", text):
-            if m.start() > pos:
-                out.append({"type": "text", "text": {"content": text[pos:m.start()][:2000]}})
-            out.append({"type": "text", "text": {"content": m.group(1)[:2000], "link": {"url": m.group(2)}}})
-            pos = m.end()
-        if pos < len(text):
-            out.append({"type": "text", "text": {"content": text[pos:][:2000]}})
-        return out[:100]
-    md = _tg_to_md(html_text, title) + f"\n\n原文：[{url}]({url})\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
-    blocks = [{"object": "block", "type": "paragraph", "paragraph": {"rich_text": rich(para.strip())}}
-              for para in md.split("\n\n") if para.strip()][:100]
-    r = requests.post("https://api.notion.com/v1/pages", timeout=(5.0, 30.0),
-                      headers={"Authorization": f"Bearer {tok}", "Notion-Version": "2022-06-28"},
-                      json={"parent": {"page_id": parent}, "properties": {"title": {"title": [{"text": {"content": title[:200]}}]}},
-                            "children": blocks})
+    h = {"Authorization": f"Bearer {tok}", "Notion-Version": "2022-06-28"}
+    try:  # 同标题旧子页先归档，避免重发时出现重复
+        kids = requests.get(f"https://api.notion.com/v1/blocks/{parent}/children?page_size=100", headers=h, timeout=(5.0, 20.0)).json()
+        for k in kids.get("results", []):
+            if k.get("type") == "child_page" and k["child_page"].get("title") == title[:200]:
+                requests.patch(f"https://api.notion.com/v1/pages/{k['id']}", headers=h, json={"archived": True}, timeout=(5.0, 20.0))
+    except Exception as exc:
+        log.info("Notion 旧页检查失败 %s", exc)
+    r = requests.post("https://api.notion.com/v1/pages", timeout=(5.0, 30.0), headers=h,
+                      json={"parent": {"page_id": parent}, "icon": {"type": "emoji", "emoji": "📡"},
+                            "properties": {"title": {"title": [{"text": {"content": title[:200]}}]}},
+                            "children": _notion_blocks(html_text, url)})
     log.info("Notion 返回 %d %s", r.status_code, (r.json().get("url") if r.ok else r.text[:200]))
 
 
