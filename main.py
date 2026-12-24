@@ -660,6 +660,10 @@ def hollow_json(prompt: str) -> dict[str, Any]:
             last = f"{r.status_code} {r.text[:200]}"
             if r.status_code in (401, 402, 403):
                 break
+        except (requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout) as exc:
+            last = str(exc)[:200]
+            if "NameResolution" in last or "Name or service not known" in last or k >= 1:
+                break  # 域名解析不了或连不上，直接放弃，别耗 10 次重试
         except Exception as exc:
             last = str(exc)[:200]
         log.warning("Hollow 第 %d 次失败: %s", k + 1, last)
@@ -794,14 +798,20 @@ def main() -> None:
         client = genai.Client()
         gem = lambda p: call_gemini_json(client, p, temp=0.2, max_tokens=16384, thinking_budget=0)
 
+    hollow_dead = [not os.environ.get("HOLLOW_API_KEY", "").strip()]
+
     def llm(prompt: str) -> dict:
-        try:
-            return hollow_json(prompt)
-        except Exception as exc:
-            if not gem:
-                raise
-            log.warning("Hollow 失败（%s），改用 Gemini", exc)
-            return gem(prompt)
+        if not hollow_dead[0]:
+            try:
+                return hollow_json(prompt)
+            except Exception as exc:
+                if not gem:
+                    raise
+                hollow_dead[0] = True  # 一次失败后本轮全部改用 Gemini
+                log.warning("Hollow 失败（%s），本轮改用 Gemini", exc)
+        if not gem:
+            raise RuntimeError("Hollow 不可用且没有 GEMINI_API_KEY")
+        return gem(prompt)
 
     screen.fetch_texts(fresh, reg)
     brief.grade_batches(fresh, bh, now_utc, llm)
