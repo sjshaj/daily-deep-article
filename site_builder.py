@@ -32,6 +32,7 @@ article{line-height:1.8;font-size:17px}article p{margin:0 0 1.25em}
 article a,.src a{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;word-break:break-all}
 blockquote{margin:1.4em 0;padding-left:1em;border-left:2px solid var(--accent);color:var(--muted)}
 .tags{margin:28px 0 0;display:flex;flex-wrap:wrap;gap:8px}.tag{font-size:13px;color:var(--accent);text-decoration:none;border:1px solid var(--border);border-radius:999px;padding:2px 10px}.tag:hover{background:var(--hover)}
+ol.brief{padding-left:1.4em;margin:0}ol.brief li{margin:0 0 1.1em;padding-left:.2em}ol.brief li::marker{color:var(--accent);font-weight:600}.note{display:block;margin-top:.3em;font-size:14px;color:var(--muted);font-style:italic}
 .src{margin-top:36px;padding-top:16px;border-top:1px solid var(--border);font-size:13px;color:var(--muted)}"""
 
 
@@ -67,13 +68,9 @@ def _chips(tags: list, prefix: str) -> str:
 
 
 def _body(tg_html: str) -> str:
-    # tg_html 已由 sanitize_telegram_html 净化（仅 b/i/blockquote/a）；外链加 rel，段落化
-    s = re.sub(r'<a href="', '<a rel="noopener nofollow" target="_blank" href="', tg_html)
-    paras = [p for p in re.split(r"\n{2,}", s) if p.strip()]
-    if paras and re.fullmatch(r"<b>[^<]*</b>", paras[0].strip()):
-        paras = paras[1:]  # 标题已单独显示
-    paras = [p for p in paras if not _TAGLINE.fullmatch(p.strip())]  # 标签单独渲染
-    return "\n".join(f"<p>{p.replace(chr(10), '<br>')}</p>" for p in paras)
+    # 统一走 render：快讯渲染为有序列表，长文为段落；标签在页面底部单独显示
+    import render
+    return render.to_site_html(render.parse(tg_html))
 
 
 def _desc(p: dict) -> str:

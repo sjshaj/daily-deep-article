@@ -65,3 +65,19 @@ class ValidateTest(unittest.TestCase):
         for path, d in _posts():
             with self.subTest(post=path):
                 self.assertEqual(render.validate(d["html"]), [])
+
+
+class SiteTelegramTest(unittest.TestCase):
+    def test_site_and_telegram(self):
+        for path, d in _posts():
+            doc = render.parse(d["html"])
+            with self.subTest(post=path):
+                site = render.to_site_html(doc)
+                tg = render.to_telegram(doc, "T")
+                self.assertNotIn("[S]", site + tg)
+                self.assertNotRegex(re.sub(r"</?(b|i|a|blockquote)( [^>]*)?>", "", tg), r"<[a-z/]", "Telegram 用了不支持的标签")
+                for link in set(re.findall(r'href="([^"]+)"', d["html"])):
+                    self.assertIn(link, site)
+                    self.assertIn(link, tg)
+                if re.search(r"(?m)^\s*\d+\.\s", d["html"]):
+                    self.assertIn('<ol class="brief">', site)

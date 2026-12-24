@@ -907,7 +907,10 @@ def send_pending(path: str) -> None:
         else:
             log.warning("等待 %.0fs 网站仍未就绪，本次 Telegram 不带网页版链接，避免 404 被缓存", PAGES_WAIT)
             link = ""
-    send_telegram(html_text + link)
+    tg_text = html_text
+    if data.get("title") and re.search(r"(?m)^\s*\d+\.\s", html_text) and not render.validate(html_text):
+        tg_text = render.to_telegram(render.parse(html_text), re.sub(r"<[^>]+>", "", html_text.strip().splitlines()[0]) or data["title"])
+    send_telegram(tg_text + link)
     p.unlink(missing_ok=True)
     log.info("Telegram 已发送。")
     if link:

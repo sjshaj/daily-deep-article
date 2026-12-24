@@ -283,3 +283,61 @@ def validate(html_text: str, url: str = "https://guji.dpdns.org/p/x.html") -> li
     if n_src and not any(b["type"] == "numbered_list_item" for b in no):
         probs.append("Notion 无编号列表")
     return probs
+
+
+def _tg_inline(segs) -> str:
+    e = lambda t: _h.escape(t, quote=False)
+    out = []
+    for k, t, x in segs:
+        if k == "link":
+            out.append(f'<a href="{_h.escape(x)}">{e(t)}</a>')
+        elif k == "bold":
+            out.append(f"<b>{e(t)}</b>")
+        elif k == "italic":
+            out.append(f"<i>{e(t)}</i>")
+        else:
+            out.append(e(t))
+    return "".join(out)
+
+
+def to_telegram(doc: dict, title: str) -> str:
+    """Telegram HTML（只用 b/i/a/blockquote）：条目间空一行，备注另起一行斜体，话题标签汇总到末尾一行。"""
+    parts, tags, n = [f"<b>{_h.escape(title, quote=False)}</b>"], [], 0
+    for b in doc["blocks"]:
+        if b["type"] == "item":
+            n += 1
+            s = f"{n}. {_tg_inline(b['segs'])}"
+            for note in b["notes"]:
+                s += f"\n<i>{_h.escape(note, quote=False)}</i>"
+            parts.append(s)
+            tags += b["tags"]
+        elif b["type"] == "quote":
+            parts.append(f"<blockquote>{_tg_inline(b['segs'])}</blockquote>")
+        else:
+            parts.append(_tg_inline(b["segs"]))
+    tags = list(dict.fromkeys(tags + doc["tags"]))
+    if tags:
+        parts.append(" ".join(tags))
+    return "\n\n".join(parts)
+
+
+def to_site_html(doc: dict) -> str:
+    """网站正文：快讯用有序列表，备注灰色小字另起一行，条目标签不重复显示（页面底部已有标签区）。"""
+    out, ol = [], []
+    ext = lambda s: s.replace('<a href="', '<a rel="noopener nofollow" target="_blank" href="')
+    def close_ol():
+        if ol:
+            out.append('<ol class="brief">' + "".join(ol) + "</ol>")
+            ol.clear()
+    for b in doc["blocks"]:
+        if b["type"] == "item":
+            li = ext(_html_inline(b["segs"]))
+            for note in b["notes"]:
+                li += f'<span class="note">{_h.escape(note)}</span>'
+            ol.append(f"<li>{li}</li>")
+            continue
+        close_ol()
+        tag = "blockquote" if b["type"] == "quote" else "p"
+        out.append(f"<{tag}>{ext(_html_inline(b['segs']))}</{tag}>")
+    close_ol()
+    return "\n".join(out)
