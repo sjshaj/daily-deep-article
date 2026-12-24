@@ -649,7 +649,7 @@ def hollow_json(prompt: str) -> dict[str, Any]:
     last = ""
     for k in range(10):
         try:
-            r = requests.post("https://hollow.kz.ci/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 300),
+            r = requests.post((os.environ.get("HOLLOW_BASE", "").strip() or "https://hollowapi.cv") + "/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 300),
                               json={"model": os.environ.get("HOLLOW_MODEL", "").strip() or "gpt-6.2-sol", "max_tokens": 16000,
                                     "response_format": {"type": "json_object"}, "messages": [{"role": "user", "content": prompt}]})
             if r.status_code == 200:
