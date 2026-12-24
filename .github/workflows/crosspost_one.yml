@@ -26,6 +26,7 @@ jobs:
           python-version: "3.11"
           cache: "pip"
       - run: pip install -r requirements.txt
+      - run: python -m unittest test_render
       - name: Crosspost
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

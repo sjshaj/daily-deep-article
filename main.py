@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import feedparser, requests, trafilatura
+import render
 from google import genai
 from google.genai import types
 
@@ -957,23 +958,7 @@ def _nostr_post(title: str, html_text: str, url: str) -> None:
 
 
 def _telegraph_nodes(html_text: str, url: str) -> list:
-    import html as _h
-    s = re.sub(r"^\s*<b>[^<]*</b>\s*", "", html_text.strip())
-    s = re.sub(r"(?:\s*#[\w\u4e00-\u9fff]+)+\s*$", "", s)
-    nodes = []
-    for para in [x for x in re.split(r"\n{2,}", s) if x.strip()]:
-        kids, pos = [], 0
-        for m in re.finditer(r'<a [^>]*href="([^"]+)"[^>]*>(.*?)</a>', para, flags=re.S):
-            kids.append(_h.unescape(re.sub(r"<[^>]+>", "", para[pos:m.start()])))
-            kids.append({"tag": "a", "attrs": {"href": _h.unescape(m.group(1))}, "children": [_h.unescape(re.sub(r"<[^>]+>", "", m.group(2)))]})
-            pos = m.end()
-        kids.append(_h.unescape(re.sub(r"<[^>]+>", "", para[pos:])))
-        kids = [k for k in kids if k]
-        if kids:
-            nodes.append({"tag": "p", "children": kids})
-    nodes.append({"tag": "p", "children": ["原文：", {"tag": "a", "attrs": {"href": url}, "children": [url]}]})
-    nodes.append({"tag": "p", "children": ["每日更新：", {"tag": "a", "attrs": {"href": "https://t.me/guji_ai_daily"}, "children": ["Telegram 频道"]}]})
-    return nodes
+    return render.to_telegraph(render.parse(html_text), url)
 
 
 def _telegraph_post(title: str, html_text: str, url: str) -> None:
@@ -992,7 +977,7 @@ def _tumblr_post(title: str, html_text: str, url: str) -> None:
     if not all(keys):
         return
     from requests_oauthlib import OAuth1
-    desc = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", re.sub(r"^\s*<b>[^<]*</b>", "", html_text)))[:300]
+    desc = render.to_plain(render.parse(html_text), 300)
     r = requests.post(f"https://api.tumblr.com/v2/blog/{keys[4]}/post", timeout=(5.0, 20.0),
                       auth=OAuth1(keys[0], keys[1], keys[2], keys[3]),
                       data={"type": "link", "url": url, "title": title, "description": desc + " ｜ 每日更新：https://t.me/guji_ai_daily", "tags": "AI,机器人,大模型,盲区通信"})
@@ -1005,10 +990,7 @@ def _dreamwidth_post(title: str, html_text: str, url: str) -> None:
     if not (user and key):
         return
     import xmlrpc.client, html as _h
-    md = _tg_to_md(html_text, title)
-    md = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", lambda m: f'<a href="{_h.escape(m.group(2))}">{_h.escape(m.group(1))}</a>', _h.escape(md, quote=False))
-    body = "".join(f"<p>{x.replace(chr(10), '<br>')}</p>" for x in md.split("\n\n") if x.strip())
-    body += f'<p>原文：<a href="{_h.escape(url)}">{_h.escape(url)}</a></p>'
+    body = render.to_html(render.parse(html_text), url)
     now = datetime.now(timezone(timedelta(hours=8)))
     srv = xmlrpc.client.ServerProxy("https://www.dreamwidth.org/interface/xmlrpc")
     res = srv.LJ.XMLRPC.postevent({"username": user, "password": key, "auth_method": "clear", "ver": 1,
@@ -1031,11 +1013,7 @@ def _wpcom_post(title: str, html_text: str, url: str) -> None:
         if not tok:
             log.info("WordPress.com 换令牌失败 %d %s", t.status_code, t.text[:160])
             return
-    import html as _h
-    md = _tg_to_md(html_text, title)
-    md = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", lambda m: f'<a href="{_h.escape(m.group(2))}">{_h.escape(m.group(1))}</a>', _h.escape(md, quote=False))
-    body = "".join(f"<p>{x.replace(chr(10), '<br>')}</p>" for x in md.split("\n\n") if x.strip())
-    body += f'<p>原文：<a href="{_h.escape(url)}">{_h.escape(url)}</a></p><p>每日更新：<a href="https://t.me/guji_ai_daily">Telegram 频道</a></p>'
+    body = render.to_html(render.parse(html_text), url)
     r = requests.post(f"https://public-api.wordpress.com/rest/v1.1/sites/{site}/posts/new", timeout=(5.0, 30.0),
                       headers={"Authorization": f"Bearer {tok}"},
                       data={"title": title, "content": body, "status": "publish", "tags": "AI,大模型,盲区通信"})
@@ -1043,55 +1021,7 @@ def _wpcom_post(title: str, html_text: str, url: str) -> None:
 
 
 def _notion_blocks(html_text: str, url: str) -> list:
-    """把快讯 HTML 转成 Notion 原生块：每条一个编号列表项（正文 + 灰色话题标签），补充说明作为灰色斜体子段落。"""
-    import html as _h
-    def rt(text: str, **ann) -> dict:
-        d = {"type": "text", "text": {"content": text[:2000]}}
-        if ann:
-            d["annotations"] = ann
-        return d
-    def inline(frag: str) -> list:
-        out, pos = [], 0
-        frag = re.sub(r"</?b>", "", frag)
-        for m in re.finditer(r'<a [^>]*href="([^"]+)"[^>]*>(.*?)</a>', frag, flags=re.S):
-            if m.start() > pos:
-                t = _h.unescape(re.sub(r"<[^>]+>", "", frag[pos:m.start()]))
-                if t:
-                    out.append(rt(t))
-            out.append({"type": "text", "text": {"content": _h.unescape(m.group(2))[:2000], "link": {"url": m.group(1)}}})
-            pos = m.end()
-        t = _h.unescape(re.sub(r"<[^>]+>", "", frag[pos:]))
-        if t:
-            out.append(rt(t))
-        return out
-    blocks, s = [], re.sub(r"^<b>[^<]*</b>\s*", "", html_text.strip())
-    for raw in s.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        m = re.match(r"^\d+\.\s*(?:\[[A-Z]\]\s*)?(.*)$", line)
-        if m:
-            body = m.group(1)
-            tm = re.search(r"((?:\s*#[\w\u4e00-\u9fff]+)+)\s*$", body)
-            tags = tm.group(1).strip() if tm else ""
-            body = body[:tm.start()] if tm else body
-            rich = inline(body.strip())
-            if tags:
-                rich.append(rt("  " + tags, color="gray"))
-            blocks.append({"object": "block", "type": "numbered_list_item", "numbered_list_item": {"rich_text": rich[:100]}})
-            continue
-        im = re.match(r"^<i>(.*)</i>$", line, flags=re.S)
-        if im and blocks and blocks[-1]["type"] == "numbered_list_item":
-            note = {"object": "block", "type": "paragraph",
-                    "paragraph": {"rich_text": [rt(_h.unescape(re.sub(r"<[^>]+>", "", im.group(1))), italic=True, color="gray")]}}
-            blocks[-1]["numbered_list_item"].setdefault("children", []).append(note)
-            continue
-        blocks.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": inline(line)[:100]}})
-    blocks.append({"object": "block", "type": "divider", "divider": {}})
-    blocks.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": [
-        rt("原文："), {"type": "text", "text": {"content": url, "link": {"url": url}}},
-        rt("　·　每日更新："), {"type": "text", "text": {"content": "Telegram 频道", "link": {"url": "https://t.me/guji_ai_daily"}}}]}})
-    return blocks[:100]
+    return render.to_notion(render.parse(html_text), url)
 
 
 def _notion_post(title: str, html_text: str, url: str) -> None:
@@ -1118,7 +1048,7 @@ def _mataroa_post(title: str, html_text: str, url: str) -> None:
     key = os.environ.get("MATAROA_API_KEY", "").strip()
     if not key:
         return
-    body = _tg_to_md(html_text, title) + f"\n\n---\n原文：[{url}]({url})\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
+    body = render.to_markdown(render.parse(html_text), url)
     r = requests.post("https://mataroa.blog/api/posts/", timeout=(5.0, 20.0), headers={"Authorization": f"Bearer {key}"},
                       json={"title": title[:250], "body": body, "published_at": datetime.now(timezone.utc).date().isoformat()})
     log.info("Mataroa 返回 %d %s", r.status_code, r.text[:120])
@@ -1131,10 +1061,7 @@ def _livedoor_post(title: str, html_text: str, url: str) -> None:
         return
     import html as _h
     from xml.sax.saxutils import escape
-    md = _tg_to_md(html_text, title)
-    md = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", lambda m: f'<a href="{_h.escape(m.group(2))}">{_h.escape(m.group(1))}</a>', _h.escape(md, quote=False).replace("&gt; ", "> "))
-    body = "<p>" + "</p><p>".join(x.replace("\n", "<br>") for x in md.split("\n\n") if x.strip()) + "</p>"
-    body += f'<p>原文：<a href="{_h.escape(url)}">{_h.escape(url)}</a></p><p>每日更新：<a href="https://t.me/guji_ai_daily">Telegram 频道</a></p>'
+    body = render.to_html(render.parse(html_text), url)
     xml = ('<?xml version="1.0" encoding="utf-8"?><entry xmlns="http://www.w3.org/2005/Atom">'
            f'<title>{escape(title)}</title><content type="text/html">{escape(body)}</content>'
            '<category term="AI" /></entry>')
@@ -1149,7 +1076,7 @@ def _hatena_post(title: str, html_text: str, url: str) -> None:
     if not (hid and blog and key):
         return
     from xml.sax.saxutils import escape
-    body = _tg_to_md(html_text, title) + f"\n\n---\n原文：[{url}]({url})\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
+    body = render.to_markdown(render.parse(html_text), url)
     xml = ('<?xml version="1.0" encoding="utf-8"?>'
            '<entry xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">'
            f"<title>{escape(title)}</title><author><name>{escape(hid)}</name></author>"
@@ -1177,7 +1104,7 @@ def _github_discussion_post(title: str, html_text: str, url: str) -> None:
     if not repo_d.get("id") or not cat:
         log.info("GitHub Discussions 未开启或无分类，跳过")
         return
-    body = _tg_to_md(html_text, title) + f"\n\n---\n原文：{url}\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
+    body = render.to_markdown(render.parse(html_text), url)
     r = gql("mutation($r:ID!,$c:ID!,$t:String!,$b:String!){createDiscussion(input:{repositoryId:$r,categoryId:$c,title:$t,body:$b}){discussion{url}}}",
             {"r": repo_d["id"], "c": cat, "t": title[:250], "b": body})
     log.info("GitHub Discussions 返回 %s", ((r.get("data") or {}).get("createDiscussion") or {}).get("discussion", {}).get("url") or r.get("errors"))
@@ -1211,8 +1138,8 @@ def _tg_to_md(html_text: str, title: str) -> str:
 def crosspost(title: str, html_text: str, url: str) -> None:
     """同步到 dev.to（canonical 指回原文）和 Bluesky（标题 + 链接卡片）；没配密钥就跳过，失败只记日志。"""
     key = os.environ.get("DEVTO_API_KEY", "").strip()
-    if key:
-        body = _tg_to_md(html_text, title) + f"\n\n---\n原文：[{url}]({url})\n\n每日更新：[Telegram 频道](https://t.me/guji_ai_daily)"
+    if key and not render.validate(html_text, url):
+        body = render.to_markdown(render.parse(html_text), url)
         try:
             r = requests.post("https://dev.to/api/articles", timeout=(5.0, 30.0),
                               headers={"api-key": key, "Accept": "application/vnd.forem.api-v1+json", "User-Agent": "Mozilla/5.0 guji-sync"},
@@ -1231,7 +1158,11 @@ def crosspost(title: str, html_text: str, url: str) -> None:
             log.info("Mastodon 发布返回 %d", r.status_code)
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
-    for fn in (_nostr_post, _telegraph_post, _tumblr_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post, _dreamwidth_post):
+    probs = render.validate(html_text, url)
+    body_fns = (_telegraph_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post, _dreamwidth_post)
+    if probs:  # 排版自检不过：带正文的平台全部跳过，只发链接型平台，避免把乱排版发出去
+        log.warning("排版自检未通过，跳过带正文的平台：%s", "；".join(probs[:5]))
+    for fn in (_nostr_post, _tumblr_post) + (() if probs else body_fns):
         try:
             fn(title, html_text, url)
         except Exception as exc:
@@ -1253,7 +1184,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
                               {"index": {"byteStart": tg_start, "byteEnd": tg_start + len(tg.encode("utf-8"))},
                                "features": [{"$type": "app.bsky.richtext.facet#link", "uri": tg}]}],
                    "embed": {"$type": "app.bsky.embed.external", "external": {"uri": url, "title": title[:300],
-                             "description": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html_text))[:280]}}}
+                             "description": render.to_plain(render.parse(html_text), 280)}}}
             r = requests.post("https://bsky.social/xrpc/com.atproto.repo.createRecord", timeout=(5.0, 20.0),
                               headers={"Authorization": f"Bearer {ses['accessJwt']}"},
                               json={"repo": ses["did"], "collection": "app.bsky.feed.post", "record": rec})
