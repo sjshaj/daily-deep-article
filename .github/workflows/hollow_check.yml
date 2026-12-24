@@ -3,14 +3,16 @@ on: workflow_dispatch
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Probe Hollow with repo key
         env:
           HOLLOW_API_KEY: ${{ secrets.HOLLOW_API_KEY }}
         run: |
-          for base in https://hollowapi.cv; do
-            echo "== $base models"; curl -s -m 30 -o m.json -w "%{http_code}\n" -H "Authorization: Bearer $HOLLOW_API_KEY" $base/v1/models; head -c 300 m.json; echo
-            echo "== $base chat"; curl -s -m 120 -o c.json -w "%{http_code}\n" -H "Authorization: Bearer $HOLLOW_API_KEY" -H "Content-Type: application/json" \
-              -d '{"model":"gpt-6.2-sol","max_tokens":50,"messages":[{"role":"user","content":"Reply with OK"}]}' $base/v1/chat/completions; head -c 400 c.json; echo
+          base=https://hollowapi.cv
+          curl -s -m 30 -H "Authorization: Bearer $HOLLOW_API_KEY" $base/v1/models | python3 -c "import sys,json;print('IDS',[m['id'] for m in json.load(sys.stdin)['data']])"
+          for m in $(curl -s -m 30 -H "Authorization: Bearer $HOLLOW_API_KEY" $base/v1/models | python3 -c "import sys,json;print(' '.join(m['id'] for m in json.load(sys.stdin)['data']))"); do
+            code=$(curl -s -m 60 -o c.json -w "%{http_code}" -H "Authorization: Bearer $HOLLOW_API_KEY" -H "Content-Type: application/json" \
+              -d "{\"model\":\"$m\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with OK\"}]}" $base/v1/chat/completions)
+            echo "MODEL $m $code $(head -c 160 c.json | tr '\n' ' ')"
           done
