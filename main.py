@@ -909,7 +909,9 @@ def send_pending(path: str) -> None:
             link = ""
     tg_text = html_text
     if data.get("title") and re.search(r"(?m)^\s*\d+\.\s", html_text) and not render.validate(html_text):
-        tg_text = render.to_telegram(render.parse(html_text), re.sub(r"<[^>]+>", "", html_text.strip().splitlines()[0]) or data["title"])
+        cand = render.to_telegram(render.parse(html_text), re.sub(r"<[^>]+>", "", html_text.strip().splitlines()[0]) or data["title"])
+        if len(cand) + len(link) <= 4000:  # Telegram 单条上限 4096 字符，超了保留原已截断版本
+            tg_text = cand
     send_telegram(tg_text + link)
     p.unlink(missing_ok=True)
     log.info("Telegram 已发送。")
