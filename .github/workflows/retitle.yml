@@ -1,0 +1,26 @@
+name: retitle
+on:
+  workflow_dispatch:
+    inputs:
+      old: {description: old title, required: true}
+      new: {description: new title, required: true}
+permissions:
+  contents: read
+  discussions: write
+jobs:
+  retitle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q requests
+      - env:
+          OLD: ${{ inputs.old }}
+          NEW: ${{ inputs.new }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WP_TOKEN: ${{ secrets.WP_TOKEN }}
+          WP_SITE: blindspotdispatch.wordpress.com
+          MATAROA_API_KEY: ${{ secrets.MATAROA_API_KEY }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_PARENT_ID: ${{ secrets.NOTION_PARENT_ID }}
+          DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY }}
+        run: python retitle.py
