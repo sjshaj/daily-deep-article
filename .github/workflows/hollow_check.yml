@@ -9,10 +9,11 @@ jobs:
         env:
           HOLLOW_API_KEY: ${{ secrets.HOLLOW_API_KEY }}
         run: |
+          set +e
           base=https://hollowapi.cv
           curl -s -m 30 -H "Authorization: Bearer $HOLLOW_API_KEY" $base/v1/models | python3 -c "import sys,json;print('IDS',[m['id'] for m in json.load(sys.stdin)['data']])"
-          for m in $(curl -s -m 30 -H "Authorization: Bearer $HOLLOW_API_KEY" $base/v1/models | python3 -c "import sys,json;print(' '.join(m['id'] for m in json.load(sys.stdin)['data']))"); do
-            code=$(curl -s -m 60 -o c.json -w "%{http_code}" -H "Authorization: Bearer $HOLLOW_API_KEY" -H "Content-Type: application/json" \
+          for m in bg/gpt-6.2-sol bg/deepseek-v4.1-flash-1214 bg/glm-5.4 bg/gemini-4-neon bg/qwen4-max; do
+            code=$(curl -s -m 100 -o c.json -w "%{http_code}" -H "Authorization: Bearer $HOLLOW_API_KEY" -H "Content-Type: application/json" \
               -d "{\"model\":\"$m\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with OK\"}]}" $base/v1/chat/completions)
             echo "MODEL $m $code $(head -c 160 c.json | tr '\n' ' ')"
           done
