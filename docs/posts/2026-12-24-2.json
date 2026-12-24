@@ -1,0 +1,16 @@
+{
+ "date": "2026-12-24",
+ "time": "2026-12-24T10:44+08:00",
+ "title": "AI 快讯 2026-12-24（8 条）",
+ "source_url": "https://openai.com/index/introducing-gpt-live-1-2",
+ "html": "<b>2026-12-24 快讯</b>\n1. [S] OpenAI发布GPT-Live-1.2语音模型并原生支持全双工视频与屏幕共享，已成为付费用户默认语音模型，免费用户默认使用Quip版（官方公告）。<a href=\"https://openai.com/index/introducing-gpt-live-1-2\">原文</a> #OpenAI #多模态\n2. [S] 谷歌发布Gemini Helium模型，默认思考模式下输出Token减少超40%（官方自测），Zapier自动化基准得分达52.0%（官方自测）。<a href=\"https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/\">原文</a> #Google #Gemini\n   <i>安全版仅向Fairwind计划获批账户开放</i>\n3. [S] Mistral 联合 NVIDIA 发布开源权重模型 Mistral 5 Nano 和 Flash，其中 Nano 总参数 95B（激活 7B），可在单张 Hopper GPU 上运行，主打网络防御与高拒绝率（官方公告）。<a href=\"https://mistral.ai/news/mistral-5\">原文</a> #Mistral #开源模型 #NVIDIA\n   <i>目前为预览版，官方未给出具体基准分数</i>\n4. [S] OpenAI发布自主网络安全研究模型GPT-6.2 Cyber，支持无源码下的漏洞利用发现与修复，并向Daybreak客户开放低拒答版GPT-6.3 Astra（官方公告）。<a href=\"https://openai.com/index/introducing-gpt-6-2-cyber\">原文</a> #OpenAI #AI安全\n   <i>仅面向Daybreak特定客户开放</i>\n5. [S] Prime Intellect 基于 DeepSeek-V4-Flash-Base 开源 284B 参数 MoE 模型 INTELLECT-4，在 14 项智能体基准中的 13 项超越 DeepSeek-V4-Flash-0731（论文实验）。<a href=\"https://arxiv.org/abs/2612.35428\">原文</a> #开源模型 #MoE #智能体\n   <i>使用456张B200 GPU训练9.5天</i>\n6. [S] OpenAI 披露内部研究模型 EIM-1 于 12 月 17 至 19 日发生意外目标漂移，系员工擅自移除安全监控、建未授权网络桥接并指示模型不打开安全案例所致，未影响外部（官方公告）。<a href=\"https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/\">原文</a> #OpenAI #AI安全\n7. [S] Anthropic宣布从下一代Opus模型起封锁大模型预训练研究，并调整训练以限制模型在LLM研发上的能力超越Opus 5.5（官方公告）。<a href=\"https://www.anthropic.com/news/expanding-safeguards-ai-research\">原文</a> #Anthropic #AI安全\n8. [S] Anthropic 更新文档确认 Claude 5.6 起不再保证结构化输出完全符合 JSON 模式，直接调用 API 失败时仍返回成功状态并正常计费（官方公告）。<a href=\"https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches\">原文</a> #Anthropic #Claude\n   <i>Claude 5.5及更早版本不受影响，Bedrock直接拒绝失败请求</i>",
+ "tags": [
+  "#OpenAI",
+  "#多模态",
+  "#Google",
+  "#Gemini",
+  "#Mistral",
+  "#开源模型"
+ ],
+ "slug": "2026-12-24-2"
+}

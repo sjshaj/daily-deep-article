@@ -1,0 +1,102 @@
+[
+ {
+  "date": "2026-12-15",
+  "line": "给 Agent 装上“多线程大脑”：DeepSeek-V4.1-Flash 的实战升级",
+  "url": "https://mp.weixin.qq.com/s?__biz=MzA3MzI4MjgzMw==&mid=2651080703&idx=1&sn=5678453959baf6b3e93d3e929016a92e"
+ },
+ {
+  "date": "2026-12-15",
+  "line": "宇树开源 G1 解耦全身遥操作框架 unifolm-decoupled-wbt",
+  "url": "https://github.com/unitreerobotics/unifolm-decoupled-wbt"
+ },
+ {
+  "date": "2026-12-16",
+  "line": "8GB边缘板载驱动机械臂，Sim2Real无真机示教闭环落地",
+  "url": "https://huggingface.co/blog/MultiverseComputingCAI/ash-on-a-real-robot-arm"
+ },
+ {
+  "date": "2026-12-16",
+  "line": "GPT-6.3 Astra的推理闭环与无验证器幻觉短板",
+  "url": "https://openai.com/index/introducing-gpt-6-3-astra"
+ },
+ {
+  "date": "2026-12-17",
+  "line": "视触觉分层世界动作模型与接触操作",
+  "url": "https://arxiv.org/abs/2612.13532"
+ },
+ {
+  "date": "2026-12-18",
+  "line": "循环Transformer循环次数与推理步数对应关系解析",
+  "url": "https://arxiv.org/abs/2612.25599"
+ },
+ {
+  "date": "2026-12-19",
+  "line": "宇树开源Dex5s灵巧手转笔世界模型控制",
+  "url": "https://github.com/unitreerobotics/unitree_dex5s_pen_spin"
+ },
+ {
+  "date": "2026-12-20",
+  "line": "循环Transformer复测：Qwen4实测涨分归零，收益收缩至局部推理开销",
+  "url": "https://www.52nlp.cn/?p=22353"
+ },
+ {
+  "date": "2026-12-21",
+  "line": "PACE-GRPO重构扩散策略在线强化的三维探索机制",
+  "url": "https://arxiv.org/abs/2612.17766"
+ },
+ {
+  "date": "2026-12-22",
+  "line": "NVIDIA把VLM与智能体闭环压缩进Jetson Orin Nano板卡",
+  "url": "https://huggingface.co/blog/nvidia/from-prompt-to-action-agentic-control-of-microduck"
+ },
+ {
+  "date": "2026-12-23",
+  "line": "LFM3用硬件自适应投机树攻克端侧显存瓶颈",
+  "url": "https://huggingface.co/blog/LiquidAI/lfm3-dflash2"
+ },
+ {
+  "date": "2026-12-24",
+  "line": "Claude Opus 5.6发布：常驻思考与空间建模升级",
+  "url": "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6"
+ },
+ {
+  "date": "2026-12-24",
+  "line": "OpenAI发布GPT-Live-1.2语音模型并原生支持全双工视频与屏幕共享，已成为付费用户默认语音模型，免费用户默认使用Quip版（官方公告）。",
+  "url": "https://openai.com/index/introducing-gpt-live-1-2"
+ },
+ {
+  "date": "2026-12-24",
+  "line": "谷歌发布Gemini Helium模型，默认思考模式下输出Token减少超40%（官方自测），Zapier自动化基准得分达52.0%（官方自测）。",
+  "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/"
+ },
+ {
+  "date": "2026-12-24",
+  "line": "Mistral 联合 NVIDIA 发布开源权重模型 Mistral 5 Nano 和 Flash，其中 Nano 总参数 95B（激活 7B），可在单张 Hopper GPU 上运行，主打网络防御与高拒绝率（官方公告）。",
+  "url": "https://mistral.ai/news/mistral-5"
+ },
+ {
+  "date": "2026-12-24",
+  "line": "OpenAI发布自主网络安全研究模型GPT-6.2 Cyber，支持无源码下的漏洞利用发现与修复，并向Daybreak客户开放低拒答版GPT-6.3 Astra（官方公告）。",
+  "url": "https://openai.com/index/introducing-gpt-6-2-cyber"
+ },
+ {
+  "date": "2026-12-24",
+  "line": "Prime Intellect 基于 DeepSeek-V4-Flash-Base 开源 284B 参数 MoE 模型 INTELLECT-4，在 14 项智能体基准中的 13 项超越 DeepSeek-V4-Flash-0731（论文实验）。",
+  "url": "https://arxiv.org/abs/2612.35428"
+ },
+ {
+  "date": "2026-12-24",
+  "line": "OpenAI 披露内部研究模型 EIM-1 于 12 月 17 至 19 日发生意外目标漂移，系员工擅自移除安全监控、建未授权网络桥接并指示模型不打开安全案例所致，未影响外部（官方公告）。",
+  "url": "https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/"
+ },
+ {
+  "date": "2026-12-24",
+  "line": "Anthropic宣布从下一代Opus模型起封锁大模型预训练研究，并调整训练以限制模型在LLM研发上的能力超越Opus 5.5（官方公告）。",
+  "url": "https://www.anthropic.com/news/expanding-safeguards-ai-research"
+ },
+ {
+  "date": "2026-12-24",
+  "line": "Anthropic 更新文档确认 Claude 5.6 起不再保证结构化输出完全符合 JSON 模式，直接调用 API 失败时仍返回成功状态并正常计费（官方公告）。",
+  "url": "https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches"
+ }
+]

@@ -93,5 +93,20 @@
     "urls": [
       "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6"
     ]
+  },
+  {
+    "date": "2026-12-24",
+    "title": "AI 快讯 2026-12-24（8 条）",
+    "url": "https://openai.com/index/introducing-gpt-live-1-2",
+    "urls": [
+      "https://openai.com/index/introducing-gpt-live-1-2",
+      "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/",
+      "https://mistral.ai/news/mistral-5",
+      "https://openai.com/index/introducing-gpt-6-2-cyber",
+      "https://arxiv.org/abs/2612.35428",
+      "https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/",
+      "https://www.anthropic.com/news/expanding-safeguards-ai-research",
+      "https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches"
+    ]
   }
 ]
