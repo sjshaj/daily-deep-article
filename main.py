@@ -838,14 +838,14 @@ def main() -> None:
         import site_builder
         now = datetime.now(LOCAL_TZ)
         slug = site_builder.publish({"date": today, "time": now.isoformat(timespec="minutes"), "title": title,
-                                     "source_url": urls[0], "html": final_html, "tags": ["#AI快讯"]})
+                                     "source_url": urls[0], "html": final_html, "tags": list(dict.fromkeys("#" + t for b in items for t in b.get("tags", [])))[:6]})
         link = f'\n\n<a href="{site_builder.BASE}p/{slug}.html">网页版</a>'
         check_url = f"{PAGES_ORIGIN}p/{slug}.html"
     except Exception as exc:
         log.warning("网站生成失败: %s", exc)
     defer_file = os.environ.get("TG_DEFER_FILE", "").strip()
     if defer_file:
-        Path(defer_file).write_text(json.dumps({"html": final_html, "link": link, "check_url": check_url, "title": title, "tags": ["#AI快讯"]}, ensure_ascii=False), "utf-8")
+        Path(defer_file).write_text(json.dumps({"html": final_html, "link": link, "check_url": check_url, "title": title, "tags": list(dict.fromkeys("#" + t for b in items for t in b.get("tags", [])))[:6]}, ensure_ascii=False), "utf-8")
         log.info("Telegram 消息已暂存，等待网站部署后发送: %s", check_url or "（无网页版）")
     else:
         send_telegram(final_html + link)
