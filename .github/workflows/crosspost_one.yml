@@ -58,6 +58,16 @@ jobs:
           BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
           BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
           BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+          BSKY_APP_PASSWORD: ${{ secrets.BSKY_APP_PASSWORD }}
+          BSKY_HANDLE: ${{ secrets.BSKY_HANDLE }}
+          DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY }}
+          NOSTR_SECRET_HEX: ${{ secrets.NOSTR_SECRET_HEX }}
+          TELEGRAPH_TOKEN: ${{ secrets.TELEGRAPH_TOKEN }}
+          TUMBLR_BLOG: ${{ secrets.TUMBLR_BLOG }}
+          TUMBLR_CONSUMER_KEY: ${{ secrets.TUMBLR_CONSUMER_KEY }}
+          TUMBLR_CONSUMER_SECRET: ${{ secrets.TUMBLR_CONSUMER_SECRET }}
+          TUMBLR_OAUTH_SECRET: ${{ secrets.TUMBLR_OAUTH_SECRET }}
+          TUMBLR_OAUTH_TOKEN: ${{ secrets.TUMBLR_OAUTH_TOKEN }}
           SLUG: ${{ inputs.slug }}
           PLATFORMS: ${{ inputs.platforms }}
         run: |
@@ -67,6 +77,8 @@ jobs:
           url = f"https://guji.dpdns.org/p/{d.get('slug') or os.environ['SLUG']}.html"
           for name in [p.strip() for p in os.environ["PLATFORMS"].split(",") if p.strip()]:
               try:
+                  if name == "all":
+                      main.crosspost(d["title"], d["html"], url); continue
                   getattr(main, f"_{name}_post")(d["title"], d["html"], url)
               except Exception as exc:
                   print(name, "failed:", exc)
