@@ -73,7 +73,10 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git commit -m "chore: daily post $(date -u +%F) [skip ci]"
-            git push
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin "${{ github.ref_name }}" && git push && break
+              sleep 5
+            done
           fi
 
       # 网站推送后，轮询 github.io 原站直到 200（不碰 guji.dpdns.org，避免 Cloudflare 缓存 404），再等 2 秒发 Telegram
