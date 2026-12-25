@@ -1068,6 +1068,23 @@ def _wpcom_post(title: str, html_text: str, url: str) -> None:
     log.info("WordPress.com 返回 %d %s", r.status_code, (r.json().get("URL") if r.ok else r.text[:160]))
 
 
+def _blogger_post(title: str, html_text: str, url: str) -> None:
+    """Blogger API v3：用刷新令牌换访问令牌后发文（博客 blindspotdispatch.blogspot.com）。"""
+    cid, csec, rt, blog = (os.environ.get(k, "").strip() for k in ("BLOGGER_CLIENT_ID", "BLOGGER_CLIENT_SECRET", "BLOGGER_REFRESH_TOKEN", "BLOGGER_BLOG_ID"))
+    if not all((cid, csec, rt, blog)):
+        return
+    t = requests.post("https://oauth2.googleapis.com/token", timeout=(5.0, 20.0),
+                      data={"client_id": cid, "client_secret": csec, "refresh_token": rt, "grant_type": "refresh_token"})
+    if not t.ok:
+        log.info("Blogger 换令牌失败 %d %s", t.status_code, t.text[:160])
+        return
+    body = render.to_html(render.parse(html_text), url)
+    r = requests.post(f"https://www.googleapis.com/blogger/v3/blogs/{blog}/posts/", timeout=(5.0, 30.0),
+                      headers={"Authorization": "Bearer " + t.json()["access_token"]},
+                      json={"kind": "blogger#post", "title": title, "content": body, "labels": ["AI", "大模型", "盲区通信"]})
+    log.info("Blogger 返回 %d %s", r.status_code, (r.json().get("url") if r.ok else r.text[:200]))
+
+
 def _notion_blocks(html_text: str, url: str) -> list:
     return render.to_notion(render.parse(html_text), url)
 
@@ -1226,7 +1243,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
         except Exception as exc:
             log.warning("Mastodon 发布失败（%s），不影响发布", exc)
     probs = render.validate(html_text, url)
-    body_fns = (_telegraph_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post, _dreamwidth_post, _kit_post)
+    body_fns = (_telegraph_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post, _blogger_post, _dreamwidth_post, _kit_post)
     if probs:  # 排版自检不过：带正文的平台全部跳过，只发链接型平台，避免把乱排版发出去
         log.warning("排版自检未通过，跳过带正文的平台：%s", "；".join(probs[:5]))
     for fn in (_nostr_post, _tumblr_post, _plurk_post, _discord_post) + (() if probs else body_fns):

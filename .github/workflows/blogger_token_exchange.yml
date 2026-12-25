@@ -1,0 +1,47 @@
+name: blogger_token_exchange
+on:
+  workflow_dispatch:
+    inputs:
+      code:
+        description: Google OAuth authorization code (redirect http://127.0.0.1:8765)
+        required: true
+permissions:
+  contents: read
+jobs:
+  exchange:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pip install -q requests pynacl
+      - env:
+          CODE: ${{ inputs.code }}
+          CID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          CSEC: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          REPO: ${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import os, base64, requests, sys, urllib.parse
+          from nacl import public, encoding
+          code = urllib.parse.unquote(os.environ["CODE"].strip())
+          r = requests.post("https://oauth2.googleapis.com/token", data={
+              "client_id": os.environ["CID"], "client_secret": os.environ["CSEC"],
+              "redirect_uri": "http://127.0.0.1:8765", "grant_type": "authorization_code", "code": code}, timeout=30)
+          if r.status_code != 200:
+              print("exchange failed", r.status_code, r.text[:300]); sys.exit(1)
+          j = r.json(); tok = j.get("refresh_token")
+          if not tok:
+              print("no refresh_token in response; keys:", list(j)); sys.exit(1)
+          print("::add-mask::" + tok)
+          b = requests.get("https://www.googleapis.com/blogger/v3/users/self/blogs", headers={"Authorization": "Bearer " + j["access_token"]}, timeout=30).json()
+          print("blogs:", [(x.get("id"), x.get("url")) for x in b.get("items", [])])
+          h = {"Authorization": "Bearer " + os.environ["GH_PAT"], "Accept": "application/vnd.github+json"}
+          repo = os.environ["REPO"]
+          k = requests.get(f"https://api.github.com/repos/{repo}/actions/secrets/public-key", headers=h, timeout=30).json()
+          box = public.SealedBox(public.PublicKey(k["key"].encode(), encoding.Base64Encoder()))
+          def put(name, val):
+              enc = base64.b64encode(box.encrypt(val.encode())).decode()
+              p = requests.put(f"https://api.github.com/repos/{repo}/actions/secrets/{name}", headers=h, json={"encrypted_value": enc, "key_id": k["key_id"]}, timeout=30)
+              print("set", name, p.status_code); return p.status_code in (201, 204)
+          ok = put("BLOGGER_REFRESH_TOKEN", tok) and put("BLOGGER_BLOG_ID", "3052812807602034624")
+          sys.exit(0 if ok else 1)
+          PY
