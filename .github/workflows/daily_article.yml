@@ -112,6 +112,11 @@ jobs:
           DW_USER: ${{ secrets.DW_USER }}
           DW_API_KEY: ${{ secrets.DW_API_KEY }}
           KIT_API_KEY: ${{ secrets.KIT_API_KEY }}
+          PLURK_APP_KEY: ${{ secrets.PLURK_APP_KEY }}
+          PLURK_APP_SECRET: ${{ secrets.PLURK_APP_SECRET }}
+          PLURK_TOKEN: ${{ secrets.PLURK_TOKEN }}
+          PLURK_TOKEN_SECRET: ${{ secrets.PLURK_TOKEN_SECRET }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           TZ_OFFSET_HOURS: "8"
         run: |
           F="${{ runner.temp }}/tg_pending.json"

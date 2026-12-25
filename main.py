@@ -997,6 +997,33 @@ def _tumblr_post(title: str, html_text: str, url: str) -> None:
     log.info("Tumblr 返回 %d", r.status_code)
 
 
+def _plurk_post(title: str, html_text: str, url: str) -> None:
+    keys = [os.environ.get(k, "").strip() for k in ("PLURK_APP_KEY", "PLURK_APP_SECRET", "PLURK_TOKEN", "PLURK_TOKEN_SECRET")]
+    if not all(keys):
+        return
+    from requests_oauthlib import OAuth1
+    head = f"{title}\n{url}"
+    room = 360 - len(head) - 2
+    desc = render.to_plain(render.parse(html_text), max(room, 0)) if room > 20 else ""
+    content = f"{head}\n\n{desc}".strip()[:360]
+    r = requests.post("https://www.plurk.com/APP/Timeline/plurkAdd", timeout=(5.0, 20.0),
+                      auth=OAuth1(keys[0], keys[1], keys[2], keys[3]),
+                      data={"content": content, "qualifier": "shares", "lang": "cn"})
+    log.info("Plurk 返回 %d %s", r.status_code, r.text[:200] if not r.ok else r.json().get("plurk_id"))
+
+
+def _discord_post(title: str, html_text: str, url: str) -> None:
+    hook = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    if not hook:
+        return
+    desc = render.to_markdown(render.parse(html_text), url)
+    r = requests.post(hook + ("&" if "?" in hook else "?") + "wait=true", timeout=(5.0, 20.0), json={
+        "username": "盲区通信", "avatar_url": "https://guji.dpdns.org/avatar.png",
+        "embeds": [{"title": title[:256], "url": url, "description": desc[:4000], "color": 0x5865F2,
+                    "footer": {"text": "盲区通信 · 每日 AI 快讯"}}]})
+    log.info("Discord 返回 %d", r.status_code)
+
+
 def _dreamwidth_post(title: str, html_text: str, url: str) -> None:
     """Dreamwidth XML-RPC postevent，API key 代替密码。"""
     user, key = os.environ.get("DW_USER", "").strip(), os.environ.get("DW_API_KEY", "").strip()
@@ -1194,7 +1221,7 @@ def crosspost(title: str, html_text: str, url: str) -> None:
     body_fns = (_telegraph_post, _github_discussion_post, _hatena_post, _mataroa_post, _livedoor_post, _notion_post, _wpcom_post, _dreamwidth_post, _kit_post)
     if probs:  # 排版自检不过：带正文的平台全部跳过，只发链接型平台，避免把乱排版发出去
         log.warning("排版自检未通过，跳过带正文的平台：%s", "；".join(probs[:5]))
-    for fn in (_nostr_post, _tumblr_post) + (() if probs else body_fns):
+    for fn in (_nostr_post, _tumblr_post, _plurk_post, _discord_post) + (() if probs else body_fns):
         try:
             fn(title, html_text, url)
         except Exception as exc:
