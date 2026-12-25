@@ -1,0 +1,16 @@
+{
+ "date": "2026-12-25",
+ "slug": "2026-12-25",
+ "time": "2026-12-25T09:39+08:00",
+ "title": "英伟达布局五大模型线 OpenAI更新能力指标｜AI 快讯 12.25",
+ "source_url": "https://podinsights.io/shows/no-priors/a-conversation-with-jensen-huang-rebuilding-trust-through-2026-12-22",
+ "html": "<b>2026-12-25 快讯</b>\n1. [S] 英伟达CEO黄仁勋在 No Priors 播客中宣布英伟达将成为前沿AI模型公司，设立Nemotron、Cosmos、Groot、Alpamayo和BioNeMo五条开放模型线，并宣称在语言之外的物理AI、机器人等四领域居领先地位（播客访谈）。<a href=\"https://podinsights.io/shows/no-priors/a-conversation-with-jensen-huang-rebuilding-trust-through-2026-12-22\">原文</a> #NVIDIA #具身智能 #开源模型\n2. [S] OpenAI更新综合模型能力指标ECI并纳入7个内部模型，数据显示其能力评分在2026年提升22分，远高于2025年的约9分，且11月下旬每位活跃实验者的实验量达2025年基准的2.83倍（官方公告）。<a href=\"https://openai.com/index/research-acceleration-jagged-frontier/\">原文</a> #OpenAI #大模型\n3. [S] 研究者推出测试智能体探索复刻网站的WebsiteBench基准，8个前沿模型整体通过率为7.3%至26.1%，表现最优的Claude Opus 5.5在交互工作流测试中仅通过21.8%（论文实验）。<a href=\"https://arxiv.org/abs/2612.39766\">原文</a> #AI智能体 #基准测试 #论文\n4. [S] 研究者推出具身泛化评测基准EmbodiGrade，解耦出10个控制维度并设立少样本、零样本和上下文学习三条赛道，涵盖416类物体的568个实验室任务与50个真实工作任务（论文实验）。<a href=\"https://arxiv.org/abs/2612.34004\">原文</a> #具身智能 #基准测试 #论文\n5. [S] 研究者提出Touch-AoE框架与FeelFormer模型，从4帧连续RGB画面和内参联合预测双手指尖位姿、接触面与触觉响应，在真实手套视频中将对齐关节误差降低2.0毫米（论文实验）。<a href=\"https://arxiv.org/abs/2612.37032\">原文</a> #机器人 #论文",
+ "tags": [
+  "#NVIDIA",
+  "#具身智能",
+  "#开源模型",
+  "#OpenAI",
+  "#大模型",
+  "#AI智能体"
+ ]
+}

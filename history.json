@@ -108,5 +108,17 @@
       "https://www.anthropic.com/news/expanding-safeguards-ai-research",
       "https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches"
     ]
+  },
+  {
+    "date": "2026-12-25",
+    "title": "英伟达布局五大模型线 OpenAI更新能力指标｜AI 快讯 12.25",
+    "url": "https://podinsights.io/shows/no-priors/a-conversation-with-jensen-huang-rebuilding-trust-through-2026-12-22",
+    "urls": [
+      "https://podinsights.io/shows/no-priors/a-conversation-with-jensen-huang-rebuilding-trust-through-2026-12-22",
+      "https://openai.com/index/research-acceleration-jagged-frontier/",
+      "https://arxiv.org/abs/2612.39766",
+      "https://arxiv.org/abs/2612.34004",
+      "https://arxiv.org/abs/2612.37032"
+    ]
   }
 ]

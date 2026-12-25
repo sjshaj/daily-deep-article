@@ -98,5 +98,30 @@
   "date": "2026-12-24",
   "line": "Anthropic 更新文档确认 Claude 5.6 起不再保证结构化输出完全符合 JSON 模式，直接调用 API 失败时仍返回成功状态并正常计费（官方公告）。",
   "url": "https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches"
+ },
+ {
+  "date": "2026-12-25",
+  "line": "英伟达CEO黄仁勋在 No Priors 播客中宣布英伟达将成为前沿AI模型公司，设立Nemotron、Cosmos、Groot、Alpamayo和BioNeMo五条开放模型线，并宣称在语言之外的物理AI、机器人等四领域居领先地位（播客访谈）。",
+  "url": "https://podinsights.io/shows/no-priors/a-conversation-with-jensen-huang-rebuilding-trust-through-2026-12-22"
+ },
+ {
+  "date": "2026-12-25",
+  "line": "OpenAI更新综合模型能力指标ECI并纳入7个内部模型，数据显示其能力评分在2026年提升22分，远高于2025年的约9分，且11月下旬每位活跃实验者的实验量达2025年基准的2.83倍（官方公告）。",
+  "url": "https://openai.com/index/research-acceleration-jagged-frontier/"
+ },
+ {
+  "date": "2026-12-25",
+  "line": "研究者推出测试智能体探索复刻网站的WebsiteBench基准，8个前沿模型整体通过率为7.3%至26.1%，表现最优的Claude Opus 5.5在交互工作流测试中仅通过21.8%（论文实验）。",
+  "url": "https://arxiv.org/abs/2612.39766"
+ },
+ {
+  "date": "2026-12-25",
+  "line": "研究者推出具身泛化评测基准EmbodiGrade，解耦出10个控制维度并设立少样本、零样本和上下文学习三条赛道，涵盖416类物体的568个实验室任务与50个真实工作任务（论文实验）。",
+  "url": "https://arxiv.org/abs/2612.34004"
+ },
+ {
+  "date": "2026-12-25",
+  "line": "研究者提出Touch-AoE框架与FeelFormer模型，从4帧连续RGB画面和内参联合预测双手指尖位姿、接触面与触觉响应，在真实手套视频中将对齐关节误差降低2.0毫米（论文实验）。",
+  "url": "https://arxiv.org/abs/2612.37032"
  }
 ]
