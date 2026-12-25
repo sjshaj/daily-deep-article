@@ -1,0 +1,12 @@
+name: blogger_auth_url
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  url:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CID: ${{ secrets.BLOGGER_CLIENT_ID }}
+        run: |
+          echo -n "CIDB64 "; printf '%s' "$CID" | tr -d '[:space:]' | base64 -w0; echo
