@@ -1002,14 +1002,32 @@ def _plurk_post(title: str, html_text: str, url: str) -> None:
     if not all(keys):
         return
     from requests_oauthlib import OAuth1
-    head = f"{title}\n{url}"
-    room = 360 - len(head) - 2
-    desc = render.to_plain(render.parse(html_text), max(room, 0)) if room > 20 else ""
-    content = f"{head}\n\n{desc}".strip()[:360]
-    r = requests.post("https://www.plurk.com/APP/Timeline/plurkAdd", timeout=(5.0, 20.0),
-                      auth=OAuth1(keys[0], keys[1], keys[2], keys[3]),
-                      data={"content": content, "qualifier": "shares", "lang": "cn"})
-    log.info("Plurk 返回 %d %s", r.status_code, r.text[:200] if not r.ok else r.json().get("plurk_id"))
+    auth = OAuth1(keys[0], keys[1], keys[2], keys[3])
+    main_text, resps = render.to_plurk(render.parse(html_text), title, url)
+    r = requests.post("https://www.plurk.com/APP/Timeline/plurkAdd", timeout=(5.0, 20.0), auth=auth,
+                      data={"content": main_text, "qualifier": "shares", "lang": "cn"})
+    if not r.ok:
+        log.info("Plurk 主噗失败 %d %s", r.status_code, r.text[:200])
+        return
+    pid = r.json().get("plurk_id")
+    ok = 0
+    for txt in resps:
+        rr = requests.post("https://www.plurk.com/APP/Responses/responseAdd", timeout=(5.0, 20.0), auth=auth,
+                           data={"plurk_id": pid, "content": txt, "qualifier": ":"})
+        ok += rr.ok
+        if not rr.ok:
+            log.info("Plurk 回应失败 %d %s", rr.status_code, rr.text[:200])
+        time.sleep(1)
+    log.info("Plurk 主噗 %s，回应 %d/%d", pid, ok, len(resps))
+
+def _plurkfix_post(title: str, html_text: str, url: str) -> None:
+    """一次性：删掉 12-24 旧格式主噗后按新格式重发（用完即删）。"""
+    keys = [os.environ.get(k, "").strip() for k in ("PLURK_APP_KEY", "PLURK_APP_SECRET", "PLURK_TOKEN", "PLURK_TOKEN_SECRET")]
+    from requests_oauthlib import OAuth1
+    r = requests.post("https://www.plurk.com/APP/Timeline/plurkDelete", timeout=(5.0, 20.0),
+                      auth=OAuth1(*keys), data={"plurk_id": "359842046706607"})
+    log.info("Plurk 删除旧噗 %d %s", r.status_code, r.text[:100])
+    _plurk_post(title, html_text, url)
 
 
 def _discord_post(title: str, html_text: str, url: str) -> None:

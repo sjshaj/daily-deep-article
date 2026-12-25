@@ -115,6 +115,40 @@ def to_markdown(doc: dict, url: str) -> str:
     return body + f"\n\n---\n\n原文：[{url}]({url})　·　每日更新：[Telegram 频道]({TG})"
 
 
+def _plurk_inline(segs) -> str:
+    out = []
+    for k, t, x in segs:
+        if k == "link":
+            out.append(f" {x} ({t}) ")
+        elif k == "bold":
+            out.append(f"**{t}**")
+        else:
+            out.append(t)
+    return re.sub(r"[ \t]+", " ", "".join(out)).strip()
+
+
+def to_plurk(doc: dict, title: str, url: str, limit: int = 360) -> tuple:
+    """Plurk：主噗＝粗体标题+网页链接；每条快讯一条回应（编号、原文链接、话题、备注），各自 ≤360 字。"""
+    main = f"**{title}**\n{url} (网页版)  每日更新：{TG} (Telegram)"
+    if len(main) > limit:
+        main = f"**{title[:limit - len(url) - 20]}**\n{url} (网页版)"
+    resps, n = [], 0
+    for b in doc["blocks"]:
+        if b["type"] != "item":
+            continue
+        n += 1
+        tail = (" " + " ".join("#" + t.lstrip("#") for t in b["tags"])) if b["tags"] else ""
+        notes = "".join(f"\n（{note}）" for note in b["notes"])
+        body = f"{n}. {_plurk_inline(b['segs'])}"
+        extra = tail + notes
+        if len(body) + len(extra) > limit:
+            extra = tail if len(body) + len(tail) <= limit else ""
+            if len(body) + len(extra) > limit:
+                body = body[: limit - len(extra) - 1] + "…"
+        resps.append("\n".join(l.rstrip() for l in (body + extra).splitlines()).strip())
+    return main, resps
+
+
 def _html_inline(segs) -> str:
     e = lambda t: _h.escape(t, quote=False).replace("\n", "<br>")
     out = []

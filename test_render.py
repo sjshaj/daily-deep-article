@@ -56,6 +56,17 @@ class RenderTest(unittest.TestCase):
         self.assertGreater(n, 0)
 
 
+
+class PlurkTest(unittest.TestCase):
+    def test_plurk_limits(self):
+        for path, d in _posts():
+            doc = render.parse(d["html"])
+            main, resps = render.to_plurk(doc, d["title"], URL)
+            self.assertLessEqual(len(main), 360, path)
+            for r in resps:
+                self.assertLessEqual(len(r), 360, path)
+            self.assertEqual(len(resps), sum(1 for b in doc["blocks"] if b["type"] == "item"), path)
+
 if __name__ == "__main__":
     unittest.main()
 
