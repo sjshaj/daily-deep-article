@@ -822,6 +822,15 @@ def main() -> None:
             log.warning("Hollow 预检失败（%s），本轮全部用 Gemini，40 条一批", str(exc)[:120])
     screen.fetch_texts(fresh, reg)
     brief.grade_batches(fresh, bh, now_utc, llm, size=20 if not hollow_dead[0] else 40)
+    for rnd in range(3):  # 模型整体过载：等几分钟只重试未返回的条目
+        miss = [i for i in fresh if i["grade"] == "?"]
+        if not miss or len(miss) < len(fresh) * 0.5:
+            break
+        log.warning("分档未返回 %d/%d，%ds 后重试（第 %d 轮）", len(miss), len(fresh), 300, rnd + 1)
+        time.sleep(300)
+        brief.grade_batches(miss, bh, now_utc, llm, size=20 if not hollow_dead[0] else 40)
+    if fresh and sum(1 for i in fresh if i["grade"] == "?") >= len(fresh) * 0.5:
+        raise SystemExit("分档大面积失败（模型不可用），本轮不写台账、不发布，等待重跑")
     cands = [i for i in fresh if i["grade"] in ("S", "A") and i["line"]]
     try:
         items = brief.compose(cands, bh, now_utc, llm)
@@ -836,6 +845,8 @@ def main() -> None:
         it.setdefault("first_seen", now_utc.isoformat())
         ledger[it["key"]] = {k: v for k, v in it.items() if k != "text"}
     for it in fresh:
+        if it["grade"] == "?":
+            continue  # 未分档的留到下次重新评估
         st = "published" if it["key"] in used else ("rejected")
         it.update(status=st, first_seen=now_utc.isoformat(), last_run=today,
                   reason=f"{today} 快讯" if st == "published" else f"[{it['grade']}] {it.get('why', '')}" + ("（未进前 8）" if it["grade"] in ("S", "A") else ""))
