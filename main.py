@@ -648,10 +648,11 @@ def hollow_json(prompt: str) -> dict[str, Any]:
     if not key:
         raise RuntimeError("缺少 HOLLOW_API_KEY")
     last = ""
+    names = [n for n in [os.environ.get("HOLLOW_MODEL", "").strip(), "gpt 6.2 sol", "bg/gpt-6.2-sol"] if n]  # 中转 2026-12 改过模型名
     for k in range(10):
         try:
             r = requests.post((os.environ.get("HOLLOW_BASE", "").strip() or "https://hollowapi.cv") + "/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 180),
-                              json={"model": os.environ.get("HOLLOW_MODEL", "").strip() or "bg/gpt-6.2-sol", "max_tokens": 16000,
+                              json={"model": names[0], "max_tokens": 16000,
                                     "response_format": {"type": "json_object"}, "messages": [{"role": "user", "content": prompt}]})
             if r.status_code == 200:
                 txt = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", (r.json()["choices"][0]["message"].get("content") or "").strip()))
@@ -661,6 +662,12 @@ def hollow_json(prompt: str) -> dict[str, Any]:
             last = f"{r.status_code} {r.text[:200]}"
             if r.status_code in (401, 402, 403):
                 break
+            if r.status_code == 404 and "model_not_found" in r.text:
+                names.pop(0)
+                if not names:
+                    break
+                log.warning("Hollow 模型名无效，改试 %s", names[0])
+                continue
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
             last = str(exc)[:200]
             if "NameResolution" in last or "Name or service not known" in last or k >= 1:
