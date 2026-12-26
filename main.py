@@ -648,7 +648,7 @@ def hollow_json(prompt: str) -> dict[str, Any]:
     if not key:
         raise RuntimeError("缺少 HOLLOW_API_KEY")
     last = ""
-    names = [n for n in [os.environ.get("HOLLOW_MODEL", "").strip()] if n] or ["gpt-6.3"]  # 只用免费组模型；sol 系列 2026-12-26 起按量收费
+    names = [n for n in [os.environ.get("HOLLOW_MODEL", "").strip(), "gemini-4-carbon", "gpt-6.3"] if n]  # 只用免费组；sol 系列 2026-12-26 起收费  # 只用免费组模型；sol 系列 2026-12-26 起按量收费
     for k in range(10):
         try:
             r = requests.post((os.environ.get("HOLLOW_BASE", "").strip() or "https://hollowapi.cv") + "/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 180),
@@ -806,7 +806,7 @@ def main() -> None:
         client = genai.Client()
         gem = lambda p: call_gemini_json(client, p, temp=0.2, max_tokens=16384, thinking_budget=0)
 
-    hollow_dead = [not (os.environ.get("HOLLOW_API_KEY", "").strip() and os.environ.get("HOLLOW_MODEL", "").strip())]  # 用户 2026-12-26：快讯打分直接用 Gemini；设 HOLLOW_MODEL 才启用 Hollow
+    hollow_dead = [not os.environ.get("HOLLOW_API_KEY", "").strip()]  # 用户 2026-12-26：先试 Hollow 免费组的 Gemini，不可用立即改 Google Gemini
 
     def llm(prompt: str) -> dict:
         if not hollow_dead[0]:
