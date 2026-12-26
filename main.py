@@ -648,7 +648,7 @@ def hollow_json(prompt: str) -> dict[str, Any]:
     if not key:
         raise RuntimeError("缺少 HOLLOW_API_KEY")
     last = ""
-    names = [n for n in [os.environ.get("HOLLOW_MODEL", "").strip(), "gpt 6.2 sol", "bg/gpt-6.2-sol"] if n]  # 中转 2026-12 改过模型名
+    names = [n for n in [os.environ.get("HOLLOW_MODEL", "").strip(), "gpt-6.3"] if n]  # 只用免费组模型；sol 系列 2026-12-26 起按量收费
     for k in range(10):
         try:
             r = requests.post((os.environ.get("HOLLOW_BASE", "").strip() or "https://hollowapi.cv") + "/v1/chat/completions", headers={"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, timeout=(10, 180),
