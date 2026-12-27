@@ -135,5 +135,14 @@
       "https://arxiv.org/abs/2612.41450",
       "https://arxiv.org/abs/2612.37079"
     ]
+  },
+  {
+    "date": "2026-12-27",
+    "title": "开源端侧模型能力仅滞后前沿模型11个月｜AI 快讯 12.27",
+    "url": "https://blog.google/innovation-and-ai/technology/developers-tools/quantization-aware-training-gemma-4/",
+    "urls": [
+      "https://blog.google/innovation-and-ai/technology/developers-tools/quantization-aware-training-gemma-4/",
+      "https://github.com/CyberTofue/Superintelligence-1"
+    ]
   }
 ]
