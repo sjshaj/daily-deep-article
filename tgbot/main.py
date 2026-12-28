@@ -8,7 +8,7 @@
   /状态 或 /status       最近几次 GitHub 运行结果
 环境变量：TELEGRAM_BOT_TOKEN, OWNER_ID, GH_PAT（可选 REPO，默认 sjshaj/daily-deep-article）
 """
-import json, os, time, re, datetime, urllib.request, urllib.parse, urllib.error
+import json, os, sys, time, re, datetime, urllib.request, urllib.parse, urllib.error
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip()
 OWNER = {s.strip() for s in os.environ.get("OWNER_ID", "").split(",") if s.strip()}
@@ -42,7 +42,8 @@ def tg(method, **params):
 
 def say(chat, text):
     for i in range(0, len(text), 3800):
-        tg("sendMessage", chat_id=chat, text=text[i:i + 3800], disable_web_page_preview=True)
+        tg("sendMessage", chat_id=chat, text=text[i:i + 3800], disable_web_page_preview=True,
+           reply_markup=KB)
 
 
 def gh(path, data=None, method=None):
@@ -133,25 +134,49 @@ def cmd_status(arg):
     return "\n".join(out) or "没有运行记录。"
 
 
+BUTTONS = [["今日快讯", "运行状态"], ["重跑今天", "补发今天"], ["搜索旧文", "更新机器人"]]
+BTN = {"今日快讯": "今日", "运行状态": "状态", "重跑今天": "重跑", "补发今天": "补发", "搜索旧文": "搜", "更新机器人": "更新"}
+KB = {"keyboard": BUTTONS, "resize_keyboard": True, "is_persistent": True}
+RAW = f"https://raw.githubusercontent.com/{REPO}/main/tgbot/main.py"
+
+
+def cmd_update(arg):
+    _, code = http(f"{RAW}?t={int(time.time())}")
+    if not isinstance(code, str) or "def main()" not in code:
+        return "下载新代码失败，没有更新。"
+    compile(code, "main.py", "exec")
+    open(os.path.abspath(__file__), "w", encoding="utf-8").write(code)
+    _restart[0] = True
+    return "已拉取最新代码，马上重启。"
+
+
+_restart = [False]
+
 HELP = ("盲区通信控制台\n/今日 [日期] 看当天快讯\n/重跑 强制重跑今天\n/补发 [日期] [平台] 默认今天、全部平台\n"
-        "/搜 关键词 找旧文\n/状态 最近运行")
+        "/搜 关键词 找旧文\n/状态 最近运行\n/更新 拉取最新代码并重启\n也可以直接点下方中文按钮。")
 CMDS = {"今日": cmd_today, "today": cmd_today, "重跑": cmd_rerun, "rerun": cmd_rerun,
         "补发": cmd_repost, "repost": cmd_repost, "搜": cmd_search, "search": cmd_search,
-        "状态": cmd_status, "status": cmd_status}
+        "状态": cmd_status, "status": cmd_status, "更新": cmd_update, "update": cmd_update}
 
 
 def handle(msg):
     chat = msg["chat"]["id"]
     uid = str(msg.get("from", {}).get("id", ""))
     text = (msg.get("text") or "").strip()
-    if not text.startswith("/"):
+    if not text:
         return
     if uid not in OWNER:
         print("ignored non-owner", uid, flush=True)
         return
-    name, _, arg = text[1:].partition(" ")
-    name = name.split("@")[0]
+    if text in BTN:
+        name, arg = BTN[text], ""
+    else:
+        name, _, arg = text.lstrip("/").partition(" ")
+        name = name.split("@")[0]
     fn = CMDS.get(name)
+    if name == "搜" and not arg.strip():
+        say(chat, "发送「搜 关键词」，例如：搜 宇树")
+        return
     try:
         say(chat, fn(arg.strip()) if fn else HELP)
     except Exception as e:
@@ -163,7 +188,7 @@ def main():
     tg("setMyCommands", commands=[
         {"command": "today", "description": "今日快讯"}, {"command": "rerun", "description": "重跑今天"},
         {"command": "repost", "description": "补发 [日期] [平台]"}, {"command": "search", "description": "搜旧文"},
-        {"command": "status", "description": "最近运行"}], scope={"type": "all_private_chats"})
+        {"command": "status", "description": "最近运行"}, {"command": "update", "description": "更新机器人"}], scope={"type": "all_private_chats"})
     print("bot up, owners:", len(OWNER), flush=True)
     offset = 0
     while True:
@@ -172,6 +197,9 @@ def main():
             offset = u["update_id"] + 1
             if "message" in u:
                 handle(u["message"])
+            if _restart[0]:
+                tg("getUpdates", offset=offset, timeout=0)
+                os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
         if not r:
             time.sleep(5)
 
