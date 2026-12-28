@@ -178,5 +178,20 @@
   "date": "2026-12-28",
   "line": "Google DeepMind 宣布为 Gemini 引入专门的密码分析安全防护机制，限制使用该模型破解广泛使用的密码体制，以配合美国推进抗量子密码迁移（官方公告）。",
   "url": "https://deepmind.google/blog/dedicated-cryptanalysis-safeguards-for-gemini/"
+ },
+ {
+  "date": "2026-12-28",
+  "line": "Figure 推出实景强化学习研究设施 The Loop，部署 400 台人形机器人在家庭水槽和洗碗机工位全天候试错学习并共享经验（官方公告）。",
+  "url": "https://www.figure.ai/news/introducing-the-loop-real-world-reinforcement-learning-at-fleet-scale"
+ },
+ {
+  "date": "2026-12-28",
+  "line": "Neocambrian AI 推出无线手持示教夹爪 Motive，支持 200Hz 运动传感与双侧小于 120 微秒同步，并免费开放 1002 小时 UMI 机器人示教数据集（官方公告）。",
+  "url": "https://x.com/NeocambrianAI/status/2136866369220345905"
+ },
+ {
+  "date": "2026-12-28",
+  "line": "Axibo 展示基于同一硬件和软件平台的五款人形机器人原型，其中高约 4.6 英尺的科研机型 Junior 计划于 2027 年 1 月开启订购与首批发货（官方公告）。",
+  "url": "https://www.humanoidsdaily.com/news/axibo-five-humanoids-one-platform-junior-january-2027"
  }
 ]
