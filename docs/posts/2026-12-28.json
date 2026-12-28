@@ -1,0 +1,12 @@
+{
+ "date": "2026-12-28",
+ "time": "2026-12-28T09:33+08:00",
+ "title": "谷歌Gemini加防护限制破解密码体制｜AI 快讯 12.28",
+ "source_url": "https://deepmind.google/blog/dedicated-cryptanalysis-safeguards-for-gemini/",
+ "html": "<b>2026-12-28 快讯</b>\n1. [A] Google DeepMind 宣布为 Gemini 引入专门的密码分析安全防护机制，限制使用该模型破解广泛使用的密码体制，以配合美国推进抗量子密码迁移（官方公告）。<a href=\"https://deepmind.google/blog/dedicated-cryptanalysis-safeguards-for-gemini/\">原文</a> #Google #Gemini #AI安全",
+ "tags": [
+  "#Google",
+  "#Gemini",
+  "#AI安全"
+ ]
+}

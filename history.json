@@ -144,5 +144,13 @@
       "https://blog.google/innovation-and-ai/technology/developers-tools/quantization-aware-training-gemma-4/",
       "https://github.com/CyberTofue/Superintelligence-1"
     ]
+  },
+  {
+    "date": "2026-12-28",
+    "title": "谷歌Gemini加防护限制破解密码体制｜AI 快讯 12.28",
+    "url": "https://deepmind.google/blog/dedicated-cryptanalysis-safeguards-for-gemini/",
+    "urls": [
+      "https://deepmind.google/blog/dedicated-cryptanalysis-safeguards-for-gemini/"
+    ]
   }
 ]

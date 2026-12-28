@@ -173,5 +173,10 @@
   "date": "2026-12-27",
   "line": "Superintelligence 1 发布 72.9M 参数推理模型，仅用 20B Token 训练即在 GSM8K 取得 18.95% 得分并超越 GPT-3 175B（官方自测）。",
   "url": "https://github.com/CyberTofue/Superintelligence-1"
+ },
+ {
+  "date": "2026-12-28",
+  "line": "Google DeepMind 宣布为 Gemini 引入专门的密码分析安全防护机制，限制使用该模型破解广泛使用的密码体制，以配合美国推进抗量子密码迁移（官方公告）。",
+  "url": "https://deepmind.google/blog/dedicated-cryptanalysis-safeguards-for-gemini/"
  }
 ]
