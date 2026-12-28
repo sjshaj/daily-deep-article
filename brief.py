@@ -1,4 +1,4 @@
-"""每日快讯（极简版，用户 2026-12-23 定稿）：S/A/淘汰三档，每天最多 8 条，每条一句大白话事实 + 官方原文链接，备注选填。"""
+"""每日快讯（极简版，用户 2026-12-23 定稿）：S/A/淘汰三档，每天最多 5 条，每条一句大白话事实 + 官方原文链接，备注选填。"""
 from __future__ import annotations
 
 import html
@@ -9,12 +9,14 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 log = logging.getLogger(__name__)
-BATCH, TEXT_CHARS, MAX_ITEMS = 20, 1200, 8
+BATCH, TEXT_CHARS, MAX_ITEMS = 20, 1200, 5
+
+ROBOT_RE = re.compile(r"机器人|具身|人形|humanoid|robot|Optimus|Figure|Unitree|宇树|Boston Dynamics|1X|Agility|lerobot|VLA", re.I)
 
 GRADES = (
-    "【分档】只分三档：\n"
-    "S：重大模型或版本发布、架构/训练/推理的重大突破、重要开源（权重或关键代码）、定价或 API 的大改、重大安全事件或行业拐点。\n"
-    "A：有实质信息增量、值得知道的硬核论文或重要进展。\n"
+    "【分档】栏目只收两条线：AI 大模型（模型、训练推理、开源权重、API 与价格、模型安全事件）和物理机器人/具身智能（机器人模型、真机能力、量产与部署、关键硬件）。与这两条线无关的（AI 商业融资八卦、金融市场、人物特写、政策评论、泛 AI 应用）一律 X。只分三档：\n"
+    "S：头部实验室（OpenAI、Anthropic、Google/DeepMind、Meta、xAI、Mistral、DeepSeek、Qwen、智谱、Kimi、MiniMax、字节 Seed、阶跃、NVIDIA）发布新模型、新版本或新代号一律 S；架构/训练/推理重大突破；重要开源权重；定价或 API 大改；影响大量用户的模型安全漏洞或事故；机器人领域的新一代机器人模型、真机能力代际提升、大规模量产或部署。\n"
+    "A：必须有硬证据之一：开源权重或代码、真机数据或演示视频、独立第三方评测、官方公告中的具体数字。只有观点、只有增量改进的普通论文、没有数据的演示，一律 X。\n"
     "X（淘汰）：营销、客户案例、招聘、活动、常规小更新、没有实质新变化的内容、和近 30 天已发快讯是同一件事且没有新信息的。\n"
 )
 STYLE = (
@@ -25,6 +27,11 @@ STYLE = (
     "或和近 30 天已发快讯里某条有强关联（写明是哪件事）。没有就留空，不许凑。\n"
     "tags 给 1 到 3 个话题标签，不带 #，不含空格和标点，用机构名、模型名或方向（如 OpenAI、Claude、具身智能、开源模型、AI安全、论文）。\n"
 )
+
+
+def track_of(it: dict) -> str:
+    text = " ".join([str(it.get("title") or ""), str(it.get("event") or "")] + (it.get("tags") or []))
+    return "robot" if ROBOT_RE.search(text) else "llm"
 
 
 def _tags(raw) -> list[str]:
@@ -63,13 +70,14 @@ def grade_batches(items: list[dict], history: list[dict], now: datetime, llm: Ca
 
 
 def compose(cands: list[dict], history: list[dict], now: datetime, llm: Callable[[str], dict]) -> list[dict]:
-    """把当天 S/A 候选合并同一事件、按重要度排序、截到 8 条；只改写不合规的句子。"""
+    """把当天 S/A 候选合并同一事件、按重要度排序、截到 5 条；只改写不合规的句子。"""
     if not cands:
         return []
-    payload = [{"id": f"k{n}", "grade": i["grade"], "org": i.get("org", ""), "title": i["title"], "event": i.get("event", ""),
+    payload = [{"id": f"k{n}", "grade": i["grade"], "track": track_of(i), "org": i.get("org", ""), "title": i["title"], "event": i.get("event", ""),
                 "line": i["line"], "note": i.get("note", ""), "tags": i.get("tags", []), "official": not i.get("lead_only")} for n, i in enumerate(cands)]
     prompt = (f"今天是 {now:%Y-%m-%d}。下面是今天分到 S/A 档的快讯草稿。请：1) 同一件事的多条合并为一条（ids 列出全部）；"
-              f"2) 按重要度排序，S 在前；3) 最多保留 {MAX_ITEMS} 条，A 档只留最强的少量，宁缺毋滥；4) official 为 false 且没有同事件官方条目的，删掉；"
+              f"2) 按重要度排序，S 在前；3) 最多保留 {MAX_ITEMS} 条：S 全部保留并排在前；A 只补到 {MAX_ITEMS} 条为止，宁缺毋滥；若当天有机器人方向的 S/A，至少保留 1 条机器人；"
+              "4) official 为 false 的条目：S 档保留（line 里写明消息来源，如“据彭博社”）；A 档若没有同事件的 official 条目就删掉；"
               "5) 每条都要保留 tags（1 到 3 个）；line 和 note 只在违反写法时改写，其余原样保留。\n" + STYLE +
               f"【近 30 天已发快讯】{json.dumps(_recent(history, now), ensure_ascii=False)}\n【草稿】{json.dumps(payload, ensure_ascii=False)}\n"
               '严格输出 JSON：{"brief":[{"ids":["k0"],"grade":"S","line":"","note":"","tags":["OpenAI"]}]}')
@@ -79,12 +87,17 @@ def compose(cands: list[dict], history: list[dict], now: datetime, llm: Callable
     for b in out[:MAX_ITEMS]:
         mem = [idx[k] for k in (b.get("ids") or []) if k in idx]
         off = [m for m in mem if not m.get("lead_only")]
-        if not off:
-            continue
-        url = off[0].get("official_url") or off[0]["url"]
-        res.append({"grade": str(b.get("grade") or off[0]["grade"])[:1], "line": str(b.get("line") or off[0]["line"]).strip(),
+        if off:
+            target = off[0]
+        else:
+            s_mems = [m for m in mem if m.get("grade") == "S"]
+            if not s_mems:
+                continue
+            target = s_mems[0]
+        url = target.get("official_url") or target["url"]
+        res.append({"grade": str(b.get("grade") or target["grade"])[:1], "line": str(b.get("line") or target["line"]).strip(),
                     "note": str(b.get("note") or "").strip(), "url": url,
-                    "tags": _tags(b.get("tags")) or off[0].get("tags") or _tags(off[0].get("org")) or ["AI"], "org": off[0].get("org", ""), "keys": [m["key"] for m in mem]})
+                    "tags": _tags(b.get("tags")) or target.get("tags") or _tags(target.get("org")) or ["AI"], "org": target.get("org", ""), "keys": [m["key"] for m in mem]})
     return res
 
 

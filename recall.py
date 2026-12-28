@@ -49,6 +49,9 @@ def is_official(url: str, reg: dict) -> bool:
 
 def item_key(src: dict, url: str, title: str, published: str) -> str:
     c = canonical(url)
+    p = urlsplit(url or "")
+    if p.fragment:
+        c += "#" + p.fragment
     if src.get("key_mode") == "entry":  # 滚动更新页：同一 URL 会追加新条目
         return c + "#" + hashlib.sha1(f"{published[:10]}|{title}".encode()).hexdigest()[:10]
     return c
@@ -70,7 +73,7 @@ def _iso(s: str) -> datetime | None:
 
 def _mk(src, title, url, published: datetime | None, summary, raw="", **kw) -> dict:
     pub = published.isoformat() if published else ""
-    d = {"key": item_key(src, url, title, pub), "url": url, "canonical": canonical(url), "source": src["id"], "org": src.get("org", ""),
+    d = {"key": item_key(src, url, title, pub), "url": url, "canonical": canonical(url), "source": src["id"], "org": kw.pop("org", src.get("org", "")),
          "tier": src.get("tier", ""), "title": clean(title, 220), "published": pub, "summary": clean(summary, 400) or clean(title, 220),
          "raw_passage": clean(raw, 2500)}
     d.update(kw)
@@ -225,8 +228,170 @@ def f_hn_site(s, src, now):
     return out
 
 
+def f_youtube(s: requests.Session, src: dict, now: datetime) -> list[dict]:
+    out = []
+    for ch in src.get("channels", []):
+        ch_id = ch.get("id")
+        ch_org = ch.get("org", src.get("org", ""))
+        if not ch_id:
+            continue
+        feed_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={ch_id}"
+        try:
+            r = s.get(feed_url, headers=HEADERS, timeout=(5, 20))
+            r.raise_for_status()
+            parsed = feedparser.parse(r.content)
+            for e in parsed.entries or []:
+                link = (e.get("link") or "").strip()
+                title = e.get("title") or ""
+                if not link or not title:
+                    continue
+                desc = e.get("media_description") or e.get("summary") or ""
+                pub = _dt(e.get("published_parsed") or e.get("updated_parsed"))
+                out.append(_mk(src, title, link, pub, desc, desc, org=ch_org))
+        except Exception as exc:
+            log.warning("YouTube 频道 %s (%s) 失败: %s", ch_org, ch_id, exc)
+    return out
+
+
+def _extract_top_lis(html_text: str) -> list[str]:
+    tokens = re.split(r"(</?[a-zA-Z0-9]+[^>]*>)", html_text)
+    lis = []
+    ul_depth = 0
+    li_depth = 0
+    cur = []
+    for tok in tokens:
+        low = tok.lower().strip()
+        if low.startswith("<ul"):
+            ul_depth += 1
+            if li_depth > 0:
+                cur.append(tok)
+        elif low.startswith("</ul"):
+            ul_depth = max(0, ul_depth - 1)
+            if li_depth > 0:
+                cur.append(tok)
+        elif low.startswith("<li"):
+            if ul_depth > 0:
+                if li_depth == 0:
+                    li_depth = 1
+                    cur = []
+                else:
+                    li_depth += 1
+                    cur.append(tok)
+        elif low.startswith("</li"):
+            if li_depth > 0:
+                li_depth -= 1
+                if li_depth == 0:
+                    lis.append("".join(cur))
+                    cur = []
+                else:
+                    cur.append(tok)
+        else:
+            if li_depth > 0:
+                cur.append(tok)
+    if cur and li_depth > 0:
+        lis.append("".join(cur))
+    return lis
+
+
+def f_ainews(s: requests.Session, src: dict, now: datetime) -> list[dict]:
+    r = s.get(src["url"], headers=HEADERS, timeout=(5, 20))
+    r.raise_for_status()
+    reg = src.get("_reg") or {}
+    out = []
+    parsed = feedparser.parse(r.content)
+    for e in parsed.entries or []:
+        title_raw = e.get("title") or ""
+        if not title_raw.startswith("[AINews]"):
+            continue
+        entry_link = (e.get("link") or "").strip()
+        pub = _dt(e.get("published_parsed") or e.get("updated_parsed"))
+        html_content = ""
+        if e.get("content"):
+            html_content = e["content"][0].get("value", "")
+        if not html_content:
+            html_content = e.get("summary") or e.get("description") or ""
+
+        split_m = re.search(r"<h1[^>]*>.*?AI Twitter Recap.*?</h1>", html_content, re.I | re.S)
+        if split_m:
+            headline_html = html_content[:split_m.start()]
+            rest_html = html_content[split_m.end():]
+        else:
+            headline_html = html_content
+            rest_html = ""
+
+        # 头条
+        h_title = re.sub(r"^\[AINews\]\s*", "", title_raw).strip()
+        h_links = re.findall(r"""href=["'](https?://[^"']+)["']""", headline_html, re.I)
+        h_url = next((lk for lk in h_links if is_official(lk, reg)), entry_link)
+        h_raw = clean(headline_html, 2500)
+        out.append(_mk(src, h_title, h_url, pub, h_raw, h_raw))
+
+        # Twitter Recap
+        if rest_html:
+            h1_m = re.search(r"<h1[^>]*>", rest_html, re.I)
+            recap_html = rest_html[:h1_m.start()] if h1_m else rest_html
+            top_lis = _extract_top_lis(recap_html)
+            seq = 1
+            for li_html in top_lis[:src.get("max_recap", 25)]:
+                b_m = re.search(r"<b>(.*?)</b>", li_html, re.S | re.I)
+                li_title = clean(b_m.group(1), 80) if b_m else clean(li_html, 80)
+                if not li_title:
+                    continue
+                li_links = re.findall(r"""href=["'](https?://[^"']+)["']""", li_html, re.I)
+                non_x = [lk for lk in li_links if host_of(lk) not in ("x.com", "twitter.com") and not host_of(lk).endswith(".x.com") and not host_of(lk).endswith(".twitter.com")]
+                if non_x:
+                    cand_url = non_x[0]
+                elif li_links:
+                    cand_url = li_links[0]
+                else:
+                    cand_url = f"{entry_link}#{seq}"
+                if canonical(cand_url) == canonical(entry_link):
+                    cand_url = f"{entry_link}#{seq}"
+                li_raw = clean(li_html, 2500)
+                d = _mk(src, li_title, cand_url, pub, li_raw, li_raw)
+                if "#" in cand_url:  # 期链接加序号的小节：canonical 带上序号，免得被入库去重合并
+                    d["canonical"] = d["key"]
+                out.append(d)
+                seq += 1
+    return out
+
+
+def f_digest_links(s: requests.Session, src: dict, now: datetime) -> list[dict]:
+    r = s.get(src["url"], headers=HEADERS, timeout=(5, 20))
+    r.raise_for_status()
+    out = []
+    pat = re.compile(src.get("link_pattern", ".*"), re.I)
+    for e in feedparser.parse(r.content).entries or []:
+        pub = _dt(e.get("published_parsed") or e.get("updated_parsed"))
+        raw_html = e.get("summary") or e.get("description") or ""
+        if e.get("content"):
+            raw_html = max([raw_html] + [c.get("value", "") for c in e["content"]], key=len)
+        full_text = clean(raw_html, 4000)
+        sentences = [st.strip() for st in re.split(r"[。！!？?\n]+", full_text) if st.strip()]
+        seen_hrefs = set()
+        for m in re.finditer(r"""<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)</a>""", raw_html, flags=re.S | re.I):
+            href = m.group(1).strip()
+            link_text = clean(m.group(2), 220)
+            if not href or not link_text or not pat.search(href) or href in seen_hrefs:
+                continue
+            if src.get("per_issue") and len(seen_hrefs) >= src["per_issue"]:
+                break
+            seen_hrefs.add(href)
+            keywords = [kw for kw in re.split(r"\s+", link_text) if len(kw) > 1][:3]
+            match_sentence = ""
+            if keywords:
+                for st in sentences:
+                    if any(kw in st for kw in keywords):
+                        match_sentence = st
+                        break
+            summary = clean(match_sentence, 400) if match_sentence else full_text[:400]
+            out.append(_mk(src, link_text, href, pub, summary, full_text))
+    return out
+
+
 FETCHERS = {"hn_site": f_hn_site, "rss": f_rss, "techmeme": f_techmeme, "html_list": f_html_list, "hf_papers": f_hf_papers,
-            "github_org": f_github_org, "hf_org": f_hf_org, "hn_algolia": f_hn}
+            "github_org": f_github_org, "hf_org": f_hf_org, "hn_algolia": f_hn, "youtube": f_youtube, "ainews": f_ainews,
+            "digest_links": f_digest_links}
 
 
 def fetch_all(reg: dict, now: datetime, deadline: float = 90.0) -> tuple[dict[str, list[dict]], dict[str, dict]]:
@@ -234,7 +399,7 @@ def fetch_all(reg: dict, now: datetime, deadline: float = 90.0) -> tuple[dict[st
     srcs = [x for x in reg["sources"] if x.get("enabled", True)]
     raw, health = {}, {}
     with requests.Session() as s, ThreadPoolExecutor(max_workers=12) as pool:
-        futs = {pool.submit(FETCHERS[x["type"]], s, x, now): x for x in srcs}
+        futs = {pool.submit(FETCHERS[x["type"]], s, dict(x, _reg=reg), now): x for x in srcs}
         done, _ = wait(futs, timeout=deadline)
         for f, x in futs.items():
             items, err = [], ""
@@ -286,9 +451,10 @@ def recall(reg: dict, now: datetime, ledger: dict[str, dict], raw: dict | None =
     tier_rank = {"official": 0, "paper": 1, "aggregator": 2}
     allitems = []
     for sid, items in raw.items():
+        lo_s = now - timedelta(days=by_id[sid]["window_days"]) if by_id.get(sid, {}).get("window_days") else lo  # 单源可设更短窗口，避免新接入时灌入积压
         for it in items:
             d = _iso(it["published"])
-            if d is None or d > now or d < lo:
+            if d is None or d > now or d < lo_s:
                 continue
             allitems.append(it)
     allitems.sort(key=lambda i: tier_rank.get(i["tier"], 3))  # 同一 URL 官方源优先入库

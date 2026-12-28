@@ -30,6 +30,37 @@ RUBRIC = (
 )
 
 
+SHARE_RE = re.compile(r"/intent/|/share|sharer|sharearticle|/submit\?|mailto:|/login|/signup|/subscribe", re.I)
+
+
+def primary_source(it: dict, page: str, reg: dict) -> tuple[str, bool]:
+    """一手原文判定：官方域名或非媒体域名的链接本身就是原文；媒体/聚合页则在页面里找原文外链，找不到才算线索（lead_only）。"""
+    url = it.get("url", "")
+    if recall.is_official(url, reg):
+        return (url, False)
+    host = recall.host_of(url)
+    media_doms = reg.get("media_domains", [])
+    is_media = any(host == d or host.endswith("." + d) for d in media_doms)
+    if not is_media:
+        return (url, False)
+    if page:
+        hrefs = re.findall(r"""href=["'](https?://[^"']+)["']""", page, re.I)
+        hrefs = [h for h in hrefs if not SHARE_RE.search(h)]
+        for h in hrefs:
+            if recall.is_official(h, reg) and len(recall.urlsplit(h).path) > 8:
+                return (h, False)
+        ignore_doms = reg.get("ignore_link_domains", [])
+        for h in hrefs:
+            h_host = recall.host_of(h)
+            if h_host == host or any(h_host == d or h_host.endswith("." + d) for d in media_doms):
+                continue
+            if any(h_host == d or h_host.endswith("." + d) for d in ignore_doms):
+                continue
+            if len(recall.urlsplit(h).path) > 8:
+                return (h, False)
+    return ("", True)
+
+
 def fetch_text(s: requests.Session, it: dict, reg: dict) -> None:
     """取正文；失败或过短时回退摘要并标记 text_fallback。聚合源顺链找官方原文。"""
     fb = it.get("raw_passage") or it.get("summary") or ""
@@ -47,15 +78,9 @@ def fetch_text(s: requests.Session, it: dict, reg: dict) -> None:
                 txt = re.sub(r"\s+", " ", trafilatura.extract(page, include_comments=False, include_tables=True) or "").strip()
     except Exception as exc:
         log.warning("正文抓取失败 %s: %s", it["url"], exc)
-    if it.get("tier") == "aggregator" and not recall.is_official(it["url"], reg):
-        off = ""
-        for h in re.findall(r'href="(https?://[^"#]+)"', page):
-            if recall.is_official(h, reg) and len(recall.urlsplit(h).path) > 8 and "github.com/login" not in h:
-                off = h
-                break
-        it["official_url"] = off
-        it["lead_only"] = not off
-    elif it.get("tier") == "aggregator":
+    if it.get("tier") == "aggregator":
+        it["official_url"], it["lead_only"] = primary_source(it, page, reg)
+    else:
         it["official_url"], it["lead_only"] = it["url"], False
     if len(txt) >= MIN_FULLTEXT and len(txt) > len(fb):
         it["text"], it["text_fallback"] = txt[:6000], False

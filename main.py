@@ -778,6 +778,15 @@ def send_private(text: str) -> None:
 BRIEF_HISTORY = Path("data/brief_history.json")
 
 
+def _drop_note(it: dict, cap: int) -> str:
+    """S/A 未入选时写明真实原因，避免周审计把所有落选都当成“排序被挤”。"""
+    if it.get("grade") not in ("S", "A"):
+        return ""
+    if it.get("lead_only"):
+        return "（非一手来源，未找到原文，成稿时删除）"
+    return f"（成稿时未入选：合并到同事件或当日排序未进前 {cap}）"
+
+
 def main() -> None:
     """每日快讯（2026-12-24 起取代每日长文）：召回 → 硬过滤 → S/A/X 分档 → 最多 8 条一句话快讯 → 网站 + Telegram + 同步平台。"""
     import recall, screen, brief
@@ -856,7 +865,7 @@ def main() -> None:
             continue  # 未分档的留到下次重新评估
         st = "published" if it["key"] in used else ("rejected")
         it.update(status=st, first_seen=now_utc.isoformat(), last_run=today,
-                  reason=f"{today} 快讯" if st == "published" else f"[{it['grade']}] {it.get('why', '')}" + ("（未进前 8）" if it["grade"] in ("S", "A") else ""))
+                  reason=f"{today} 快讯" if st == "published" else f"[{it['grade']}] {it.get('why', '')}" + _drop_note(it, brief.MAX_ITEMS))
         ledger[it["key"]] = {k: v for k, v in it.items() if k != "text"}
     recall.save_ledger(ledger, now_utc)
     Path("audit").mkdir(exist_ok=True)
