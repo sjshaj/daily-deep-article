@@ -23,6 +23,8 @@ STYLE = (
     "【写法】line 只写一句中文大白话事实，40 到 90 字：谁、干了什么、最硬的 1 到 2 个数字或变化，数字后用括号注明口径（官方自测 / 论文实验 / 官方公告）。"
     "只用正文里出现的事实和数字，没有数字就不写数字，不猜不补。禁止营销形容词（重磅、颠覆、里程碑、全面领先、炸裂、震撼等），"
     "禁止比喻，禁止“不是……而是……”，禁止“值得关注”“仍待观察”“可能对……构成压力”“意味着”这类空话。\n"
+    "explain 每条 S/A 都必须写，60 到 120 字大白话，给没听过这件事的读者看：先一句说清这是什么（公司、产品、模型或项目是干什么的），"
+    "再说具体发生了什么、怎么做到的或有什么用；只用正文里的事实，不重复 line 的原句，同样禁止空话和营销词。\n"
     "note 默认留空字符串。只有两种情况才写一句人话（30 字内）：原文里有明显的关键限制或猫腻（如只开放给部分用户、基准是自测、对比对象过时）；"
     "或和近 30 天已发快讯里某条有强关联（写明是哪件事）。没有就留空，不许凑。\n"
     "tags 给 1 到 3 个话题标签，不带 #，不含空格和标点，用机构名、模型名或方向（如 OpenAI、Claude、具身智能、开源模型、AI安全、论文）。\n"
@@ -56,7 +58,7 @@ def grade_batches(items: list[dict], history: list[dict], now: datetime, llm: Ca
                     "content": (i.get("text") or i.get("summary") or "")[:TEXT_CHARS]} for n, i in enumerate(chunk)]
         prompt = (f"今天是 {now:%Y-%m-%d}。你是 AI 大模型与机器人（具身智能）快讯编辑，给候选逐条分档，并给 S/A 档写快讯。\n{GRADES}{STYLE}"
                   f"【近 30 天已发快讯】{json.dumps(recent, ensure_ascii=False)}\n【候选】{json.dumps(payload, ensure_ascii=False)}\n"
-                  '严格输出 JSON：{"items":[{"id":"c0","grade":"S|A|X","event":"15字内这是什么事","line":"S/A 才写","note":"","tags":["OpenAI"],"why":"20字内分档理由"}]}，每个候选都要有一条。')
+                  '严格输出 JSON：{"items":[{"id":"c0","grade":"S|A|X","event":"15字内这是什么事","line":"S/A 才写","explain":"S/A 才写","note":"","tags":["OpenAI"],"why":"20字内分档理由"}]}，每个候选都要有一条。')
         got = {}
         try:
             got = {str(x.get("id")): x for x in (llm(prompt).get("items") or []) if isinstance(x, dict)}
@@ -66,7 +68,7 @@ def grade_batches(items: list[dict], history: list[dict], now: datetime, llm: Ca
             g = got.get(f"c{n}") or {}
             grade = str(g.get("grade") or "").upper()[:1]
             it.update(grade=grade if grade in "SAX" and grade else "?", event=str(g.get("event") or "")[:40],
-                      line=str(g.get("line") or "").strip(), note=str(g.get("note") or "").strip(), tags=_tags(g.get("tags")), why=str(g.get("why") or "")[:60])
+                      line=str(g.get("line") or "").strip(), explain=str(g.get("explain") or "").strip(), note=str(g.get("note") or "").strip(), tags=_tags(g.get("tags")), why=str(g.get("why") or "")[:60])
 
 
 def compose(cands: list[dict], history: list[dict], now: datetime, llm: Callable[[str], dict]) -> list[dict]:
@@ -74,13 +76,13 @@ def compose(cands: list[dict], history: list[dict], now: datetime, llm: Callable
     if not cands:
         return []
     payload = [{"id": f"k{n}", "grade": i["grade"], "track": track_of(i), "org": i.get("org", ""), "title": i["title"], "event": i.get("event", ""),
-                "line": i["line"], "note": i.get("note", ""), "tags": i.get("tags", []), "official": not i.get("lead_only")} for n, i in enumerate(cands)]
+                "line": i["line"], "explain": i.get("explain", ""), "note": i.get("note", ""), "tags": i.get("tags", []), "official": not i.get("lead_only")} for n, i in enumerate(cands)]
     prompt = (f"今天是 {now:%Y-%m-%d}。下面是今天分到 S/A 档的快讯草稿。请：1) 同一件事的多条合并为一条（ids 列出全部）；"
               f"2) 按重要度排序，S 在前；3) 最多保留 {MAX_ITEMS} 条：S 全部保留并排在前；A 只补到 {MAX_ITEMS} 条为止，宁缺毋滥；若当天有机器人方向的 S/A，至少保留 1 条机器人；"
               "4) official 为 false 的条目：S 档保留（line 里写明消息来源，如“据彭博社”）；A 档若没有同事件的 official 条目就删掉；"
-              "5) 每条都要保留 tags（1 到 3 个）；line 和 note 只在违反写法时改写，其余原样保留。\n" + STYLE +
+              "5) 每条都要保留 tags（1 到 3 个）；每条都要有 explain（草稿里缺的就补写）；line、explain 和 note 只在违反写法时改写，其余原样保留。\n" + STYLE +
               f"【近 30 天已发快讯】{json.dumps(_recent(history, now), ensure_ascii=False)}\n【草稿】{json.dumps(payload, ensure_ascii=False)}\n"
-              '严格输出 JSON：{"brief":[{"ids":["k0"],"grade":"S","line":"","note":"","tags":["OpenAI"]}]}')
+              '严格输出 JSON：{"brief":[{"ids":["k0"],"grade":"S","line":"","explain":"","note":"","tags":["OpenAI"]}]}')
     out = llm(prompt).get("brief") or []
     idx = {f"k{n}": i for n, i in enumerate(cands)}
     res = []
@@ -96,6 +98,7 @@ def compose(cands: list[dict], history: list[dict], now: datetime, llm: Callable
             target = s_mems[0]
         url = target.get("official_url") or target["url"]
         res.append({"grade": str(b.get("grade") or target["grade"])[:1], "line": str(b.get("line") or target["line"]).strip(),
+                    "explain": str(b.get("explain") or target.get("explain") or "").strip(),
                     "note": str(b.get("note") or "").strip(), "url": url,
                     "tags": _tags(b.get("tags")) or target.get("tags") or _tags(target.get("org")) or ["AI"], "org": target.get("org", ""), "keys": [m["key"] for m in mem]})
     return res
@@ -107,6 +110,8 @@ def render_md(date: str, brief: list[dict]) -> str:
     L = [f"{date} 快讯（{len(brief)} 条）"]
     for n, b in enumerate(brief, 1):
         L.append(f"{n}. [{b['grade']}] {b['line']} [原文]({b['url']}) " + " ".join("#" + t for t in b.get("tags", [])))
+        if b.get("explain"):
+            L.append(f"   {b['explain']}")
         if b["note"]:
             L.append(f"   {b['note']}")
     return "\n".join(L)
@@ -118,6 +123,8 @@ def render_tg(date: str, brief: list[dict], site_url: str = "") -> str:
     L = [f"<b>{date} 快讯</b>"]
     for n, b in enumerate(brief, 1):
         L.append(f"{n}. [{b['grade']}] {html.escape(b['line'])} <a href=\"{html.escape(b['url'], quote=True)}\">原文</a> " + " ".join("#" + html.escape(t) for t in b.get("tags", [])))
+        if b.get("explain"):
+            L.append(f"   <i>{html.escape(b['explain'])}</i>")
         if b["note"]:
             L.append(f"   <i>{html.escape(b['note'])}</i>")
     if site_url:
