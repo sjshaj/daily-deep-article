@@ -193,5 +193,20 @@
   "date": "2026-12-28",
   "line": "Axibo 展示基于同一硬件和软件平台的五款人形机器人原型，其中高约 4.6 英尺的科研机型 Junior 计划于 2027 年 1 月开启订购与首批发货（官方公告）。",
   "url": "https://www.humanoidsdaily.com/news/axibo-five-humanoids-one-platform-junior-january-2027"
+ },
+ {
+  "date": "2026-12-29",
+  "line": "开发者披露 Claude Desktop 12 月部分版本内置加密设备检测模块 Umber Finch，Anthropic 工程师承认用于打击养号并已在最新版移除，社区已发布本地排查脚本（社区反馈）。",
+  "url": "https://github.com/LayoutXML/Umber-Finch-check"
+ },
+ {
+  "date": "2026-12-29",
+  "line": "宇树机器人开源基于单目视觉的灵巧手遥操作框架 unitree_dex5s_vision_teleop，无需深度相机或数据手套，仅用普通 USB 摄像头即可实时追踪裸手并控制 Dex5-S 灵巧手（官方公告）。",
+  "url": "https://github.com/unitreerobotics/unitree_dex5s_vision_teleop"
+ },
+ {
+  "date": "2026-12-29",
+  "line": "OpenMOSS 开源 27B 参数机器人智能体模型 ETA-RL-27B，基于 Qwen3.8-27B 在仿真环境中通过纯强化学习微调且未使用人类示教数据，已在两款实体机器人平台完成测试（官方公告）。",
+  "url": "https://huggingface.co/OpenMOSS-Team/ETA-RL-27B"
  }
 ]

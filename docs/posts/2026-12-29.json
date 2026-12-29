@@ -1,0 +1,15 @@
+{
+ "date": "2026-12-29",
+ "time": "2026-12-29T09:33+08:00",
+ "title": "Claude移除检测模块，宇树开源灵巧手框架｜AI 快讯 12.29",
+ "source_url": "https://github.com/LayoutXML/Umber-Finch-check",
+ "html": "<b>2026-12-29 快讯</b>\n1. [S] 开发者披露 Claude Desktop 12 月部分版本内置加密设备检测模块 Umber Finch，Anthropic 工程师承认用于打击养号并已在最新版移除，社区已发布本地排查脚本（社区反馈）。<a href=\"https://github.com/LayoutXML/Umber-Finch-check\">原文</a> #Anthropic #Claude #AI安全\n   <i>社区研究人员在 Claude Desktop 客户端中发现了名为 Umber Finch 的加密模块，用户登录后服务端可解锁该模块并收集电脑设备信息。Anthropic 工程师回应称其仅用于部分账号的反作弊测试且未读取聊天记录，目前已在 20.3155.2 等版本中移除。</i>\n   <i>Anthropic 称未读取聊天记录且仅针对部分账号</i>\n2. [A] 宇树机器人开源基于单目视觉的灵巧手遥操作框架 unitree_dex5s_vision_teleop，无需深度相机或数据手套，仅用普通 USB 摄像头即可实时追踪裸手并控制 Dex5-S 灵巧手（官方公告）。<a href=\"https://github.com/unitreerobotics/unitree_dex5s_vision_teleop\">原文</a> #宇树科技 #具身智能 #灵巧手\n   <i>宇树科技发布了面向 Dex5-S 灵巧手的开源视觉遥操作项目。该项目通过普通 USB 摄像头追踪人手动作，利用自适应指尖重定向引擎将人手开合与捏合动作映射至 3D 仿真或实体灵巧手，支持五步手势交互校准与网页端实时控制台。</i>\n3. [A] OpenMOSS 开源 27B 参数机器人智能体模型 ETA-RL-27B，基于 Qwen3.8-27B 在仿真环境中通过纯强化学习微调且未使用人类示教数据，已在两款实体机器人平台完成测试（官方公告）。<a href=\"https://huggingface.co/OpenMOSS-Team/ETA-RL-27B\">原文</a> #OpenMOSS #具身智能 #开源模型\n   <i>ETA-RL-27B 是 OpenMOSS 团队在 Hugging Face 开源的具身智能体模型，采用 Apache 2.0 协议。该模型接收多视角 RGB 或 RGB-D 画面及机器人本体感知数据，无需真机训练数据即可迁移至实体机器人，并兼容五种开源代码框架。</i>",
+ "tags": [
+  "#Anthropic",
+  "#Claude",
+  "#AI安全",
+  "#宇树科技",
+  "#具身智能",
+  "#灵巧手"
+ ]
+}

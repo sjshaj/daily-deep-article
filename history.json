@@ -162,5 +162,15 @@
       "https://x.com/NeocambrianAI/status/2136866369220345905",
       "https://www.humanoidsdaily.com/news/axibo-five-humanoids-one-platform-junior-january-2027"
     ]
+  },
+  {
+    "date": "2026-12-29",
+    "title": "Claude移除检测模块，宇树开源灵巧手框架｜AI 快讯 12.29",
+    "url": "https://github.com/LayoutXML/Umber-Finch-check",
+    "urls": [
+      "https://github.com/LayoutXML/Umber-Finch-check",
+      "https://github.com/unitreerobotics/unitree_dex5s_vision_teleop",
+      "https://huggingface.co/OpenMOSS-Team/ETA-RL-27B"
+    ]
   }
 ]
