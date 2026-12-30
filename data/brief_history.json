@@ -208,5 +208,30 @@
   "date": "2026-12-29",
   "line": "OpenMOSS 开源 27B 参数机器人智能体模型 ETA-RL-27B，基于 Qwen3.8-27B 在仿真环境中通过纯强化学习微调且未使用人类示教数据，已在两款实体机器人平台完成测试（官方公告）。",
   "url": "https://huggingface.co/OpenMOSS-Team/ETA-RL-27B"
+ },
+ {
+  "date": "2026-12-30",
+  "line": "月之暗面在Kimi API上线Kimi K3.2 Flash模型，支持100万Token上下文与原生图视频输入，输入定价0.30美元每百万Token（官方公告）。",
+  "url": "https://x.com/Kimi_Moonshot/status/2137580165806903682"
+ },
+ {
+  "date": "2026-12-30",
+  "line": "SandAI开源482B参数音视频生成基座模型MAGI-2 Base，单Token激活约27B参数，无需CFG即可在16步内生成720p音视频（官方公告）。",
+  "url": "https://x.com/SandAI_HQ/status/2137579376325886436"
+ },
+ {
+  "date": "2026-12-30",
+  "line": "京东宣布未来五年计划采购300万台机器人、100万辆无人车及10万架无人机，并在宿迁建成六大全球运营控制中心（官方公告）。",
+  "url": "https://www.yicaiglobal.com/flashdetail/139820401481413"
+ },
+ {
+  "date": "2026-12-30",
+  "line": "Dexmal基于Apache-2.0协议开源5B参数机器人基础模型DM1-Flash，在178项真机操作任务中零样本成功率达62.92%（论文实验）。",
+  "url": "https://arxiv.org/abs/2612.44337"
+ },
+ {
+  "date": "2026-12-30",
+  "line": "研究者开源全双工语音模型LLaDA3.0-Live，支持7.9B混合专家架构与10毫秒首帧延迟，在对话动态基准获94.3分（论文实验）。",
+  "url": "https://arxiv.org/abs/2612.44721"
  }
 ]
