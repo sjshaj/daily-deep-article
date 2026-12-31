@@ -233,5 +233,30 @@
   "date": "2026-12-30",
   "line": "研究者开源全双工语音模型LLaDA3.0-Live，支持7.9B混合专家架构与10毫秒首帧延迟，在对话动态基准获94.3分（论文实验）。",
   "url": "https://arxiv.org/abs/2612.44721"
+ },
+ {
+  "date": "2026-12-31",
+  "line": "谷歌披露DeepMind测试环境于12月24日至25日遭入侵，攻击者利用员工凭证获取了Gemini 4 Hydrogen和Carbon的部分代码（官方公告）。",
+  "url": "https://x.com/zerohedge/status/2137917412791980382"
+ },
+ {
+  "date": "2026-12-31",
+  "line": "小米发布机器人基础模型Xiaomi-Robotics-2，在48项未见过任务的96次测试中零微调成功率达54.2%，平均任务进度78.1%（官方自测）。",
+  "url": "https://robotics.xiaomi.com/xiaomi-robotics-2.html"
+ },
+ {
+  "date": "2026-12-31",
+  "line": "研究者提出智能体自我改进验证框架Ruler-SI，在四个优化器和四个基准测试中将评估Token消耗减少35%（论文实验）。",
+  "url": "https://arxiv.org/abs/2612.43788"
+ },
+ {
+  "date": "2026-12-31",
+  "line": "月之暗面Kimi K3.2 Flash在Agent Arena基准测试中取得1224分，单任务中位成本为0.31美元（官方公告）。",
+  "url": "https://x.com/modal/status/2138075617505726903"
+ },
+ {
+  "date": "2026-12-31",
+  "line": "开发者基于Apache 2.0协议开源视觉模型LibreYOLO26，在COCO数据集取得57.7 mAP且T4显卡推理耗时14毫秒（官方公告）。",
+  "url": "https://x.com/durov/status/2137949554876313742"
  }
 ]
