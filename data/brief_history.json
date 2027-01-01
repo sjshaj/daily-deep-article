@@ -258,5 +258,25 @@
   "date": "2026-12-31",
   "line": "开发者基于Apache 2.0协议开源视觉模型LibreYOLO26，在COCO数据集取得57.7 mAP且T4显卡推理耗时14毫秒（官方公告）。",
   "url": "https://x.com/durov/status/2137949554876313742"
+ },
+ {
+  "date": "2027-01-01",
+  "line": "SpaceXSI开放Grok 5早期测试，目前仅通过申请提供体验，尚未向所有用户开放。",
+  "url": "https://x.com/SpaceXSI/status/2138737888007487986"
+ },
+ {
+  "date": "2027-01-01",
+  "line": "阿里发布Qwen图像生成和文字转语音模型；Qwen-Audio-4-TTS在英语两项语音榜单列第一、普通话列第三（独立第三方评测）。",
+  "url": "https://x.com/Alibaba_Qwen/status/2138184689110405281"
+ },
+ {
+  "date": "2027-01-01",
+  "line": "月之暗面开放权重Kimi K3.2 Flash；Modal称其在Mercor APEX-Agents基准上超过Claude Opus 5.5，工程师评测吞吐约250 tok/s（第三方评测）。",
+  "url": "https://kimi.ai/"
+ },
+ {
+  "date": "2027-01-01",
+  "line": "研究者用仿真示教训练机器人控制模型WoRV-0，在RoboMME上的成功率达到93.1%（论文实验）。",
+  "url": "https://arxiv.org/abs/2612.47164"
  }
 ]

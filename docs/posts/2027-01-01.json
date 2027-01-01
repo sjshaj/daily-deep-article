@@ -1,0 +1,15 @@
+{
+ "date": "2027-01-01",
+ "time": "2027-01-01T16:47+08:00",
+ "title": "阿里发布Qwen图像与语音模型，Kimi开放权重｜AI 快讯 01.01",
+ "source_url": "https://x.com/SpaceXSI/status/2138737888007487986",
+ "html": "<b>2027-01-01 快讯</b>\n1. [S] SpaceXSI开放Grok 5早期测试，目前仅通过申请提供体验，尚未向所有用户开放。<a href=\"https://x.com/SpaceXSI/status/2138737888007487986\">原文</a> #SpaceXSI #Grok\n   <i>Grok 5是SpaceXSI开发的大模型。公司开放了早期测试申请，并在发布公告中引用内部工程测试，称模型表现超过其他前沿模型。</i>\n   <i>工程测试结果来自官方自测。</i>\n2. [S] 阿里发布Qwen图像生成和文字转语音模型；Qwen-Audio-4-TTS在英语两项语音榜单列第一、普通话列第三（独立第三方评测）。<a href=\"https://x.com/Alibaba_Qwen/status/2138184689110405281\">原文</a> #Qwen #图像生成 #语音合成\n   <i>Qwen是阿里的模型系列，这次发布的图像模型用于生成图像，Qwen-Audio-4-TTS则按指定声音把文字转成语音。语音模型由Artificial Analysis评测，目前API仅通过阿里云开放。</i>\n   <i>API目前仅限阿里云。</i>\n3. [S] 月之暗面开放权重Kimi K3.2 Flash；Modal称其在Mercor APEX-Agents基准上超过Claude Opus 5.5，工程师评测吞吐约250 tok/s（第三方评测）。<a href=\"https://kimi.ai/\">原文</a> #月之暗面 #KimiK32Flash #开源模型\n   <i>Kimi K3.2 Flash是月之暗面推出、面向智能体和代码任务的模型。此次开放权重，并通过Modal提供API；Cherry的代码审查比较覆盖120多名工程师，报告了吞吐、成本和Terminal-Bench成绩。</i>\n   <i>关联12月30日Kimi K3.2 Flash上线API快讯。</i>\n4. [A] 研究者用仿真示教训练机器人控制模型WoRV-0，在RoboMME上的成功率达到93.1%（论文实验）。<a href=\"https://arxiv.org/abs/2612.47164\">原文</a> #具身智能 #机器人控制 #论文\n   <i>WoRV-0是一个用文字指令控制机器人的视觉语言模型。研究者记录示教者看到的信息、记忆和决策来训练模型，使它能利用已离开视野的信息，并判断何时请求反馈。</i>\n   <i>训练使用仿真示教，正文未提供真机结果。</i>",
+ "tags": [
+  "#SpaceXSI",
+  "#Grok",
+  "#Qwen",
+  "#图像生成",
+  "#语音合成",
+  "#月之暗面"
+ ]
+}
