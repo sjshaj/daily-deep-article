@@ -207,5 +207,17 @@
       "https://kimi.ai/",
       "https://arxiv.org/abs/2612.47164"
     ]
+  },
+  {
+    "date": "2027-01-02",
+    "title": "Atlas在模拟工厂试分拣，浦安启用人形机器人工厂｜AI 快讯 01.02",
+    "url": "https://bostondynamics.com/blog/actions-and-agents-for-long-horizon-work/",
+    "urls": [
+      "https://bostondynamics.com/blog/actions-and-agents-for-long-horizon-work/",
+      "https://prtimes.com/main/html/rd/p/000000001.000197319.html",
+      "https://arxiv.org/abs/2612.49210",
+      "https://arxiv.org/abs/2612.47515",
+      "https://arxiv.org/abs/2612.49205"
+    ]
   }
 ]
